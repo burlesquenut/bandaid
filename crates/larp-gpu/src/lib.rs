@@ -102,6 +102,7 @@ mod hotcount;
 pub mod hdr;
 pub mod hud_layout;
 mod host;
+mod output_mode;
 mod indirect;
 pub mod list;
 #[cfg(feature = "diagnostics")]
@@ -162,6 +163,7 @@ mod writers;
 
 pub use parwaits::{WAIT_EXEC_XLATE, WAIT_STORAGE, extra as par_extra, thread_role, wait_by_thread};
 pub use host::{alt_enter, on_defer_workers, on_every_report, on_failure, on_frame_thread, on_report, on_window_input, window_input};
+pub use output_mode::set_present_size;
 pub use hostmem::title_wc_heap;
 pub use titleviews::title_memory_view;
 /// For the runtime's changes of mapping (`larp-hle` xmem): `f`, a call

@@ -13666,11 +13666,13 @@ impl Host {
             .collect();
         let own = (desc.Width as u32, desc.Height);
         // A native ultrawide output (`larp_core::NATIVE_OUTPUT`) is the window's
-        // size; otherwise the largest plane's.
+        // size; otherwise the run's output size (the 4K UI plane is drawn down
+        // into it), or the largest plane's before the title's settings are known
+        // (`output_mode::for_planes`, gamingwithhomie/larp 3bde1023c by yyc160).
         let (width, height) = larp_core::NATIVE_OUTPUT
             .get()
             .copied()
-            .unwrap_or_else(|| over.iter().fold(own, |(w, h), plane| (w.max(plane.2), h.max(plane.3))));
+            .unwrap_or_else(|| crate::output_mode::for_planes(own, over.iter().map(|p| (p.2, p.3))));
         // The first plane is copied where it has the picture's size and no
         // exposure adjustment or letterbox applies; otherwise it is drawn
         // through `planes`.
@@ -14820,7 +14822,22 @@ fn switch_borderless(hwnd: HWND) {
     }
 }
 
+/// The client size of a window for a picture of `client`, whose frame adds
+/// `frame`, inside a work area of `work`: as it is where it fits, else made
+/// smaller with its shape kept.
+fn fit_window(client: (u32, u32), frame: (i32, i32), work: (i32, i32)) -> (u32, u32) {
+    let room = ((work.0 - frame.0).max(1) as f64, (work.1 - frame.1).max(1) as f64);
+    let (w, h) = (f64::from(client.0.max(1)), f64::from(client.1.max(1)));
+    let scale = (room.0 / w).min(room.1 / h);
+    if scale >= 1.0 || work.0 <= 0 || work.1 <= 0 {
+        return client;
+    }
+    (((w * scale).floor() as u32).max(1), ((h * scale).floor() as u32).max(1))
+}
+
 fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint};
     const CLASS: PCWSTR = w!("larp");
     // SAFETY: registers our class once and creates a window of it.
     unsafe {
@@ -14841,6 +14858,20 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
             bottom: height as i32,
         };
         AdjustWindowRect(&mut rect, WS_OVERLAPPEDWINDOW, false)?;
+        // A window larger than the monitor's work area (a 4K picture on a 1440p
+        // screen) is made smaller, its picture's shape kept; the swap chain
+        // stretches its buffers over the window.
+        let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY), &mut monitor).as_bool() {
+            let w = monitor.rcWork;
+            let frame = ((rect.right - rect.left) - width as i32, (rect.bottom - rect.top) - height as i32);
+            let (cw, ch) = fit_window((width, height), frame, (w.right - w.left, w.bottom - w.top));
+            if (cw, ch) != (width, height) {
+                tracing::info!(width, height, fitted_width = cw, fitted_height = ch, "window: made to fit the monitor's work area");
+                rect = RECT { left: 0, top: 0, right: cw as i32, bottom: ch as i32 };
+                AdjustWindowRect(&mut rect, WS_OVERLAPPEDWINDOW, false)?;
+            }
+        }
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
@@ -14889,5 +14920,22 @@ mod keep_tests {
         large.push(1);
         large.reuse();
         assert_eq!(large.capacity(), 0);
+    }
+}
+
+#[cfg(test)]
+mod window_fit_tests {
+    use super::fit_window;
+
+    #[test]
+    fn a_window_larger_than_the_work_area_shrinks_with_its_shape() {
+        // 4K picture on a 3440x1440 screen (frame 16x39, work area 3440x1400).
+        let (w, h) = fit_window((3840, 2160), (16, 39), (3440, 1400));
+        assert!(w + 16 <= 3440 && h + 39 <= 1400);
+        assert!(((w as f64 / h as f64) - 16.0 / 9.0).abs() < 0.01);
+        // Fits already: unchanged.
+        assert_eq!(fit_window((1920, 1080), (16, 39), (3440, 1400)), (1920, 1080));
+        // Unknown work area: unchanged.
+        assert_eq!(fit_window((3840, 2160), (16, 39), (0, 0)), (3840, 2160));
     }
 }

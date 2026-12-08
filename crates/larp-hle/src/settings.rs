@@ -748,6 +748,17 @@ pub unsafe fn applying(block: *mut u8) {
         }
     }
     if first {
+        // The window's picture keeps the run's output size when the title's UI
+        // plane is larger (4K on every output; `larp_gpu::output_mode`).
+        if let Some((width_at, height_at)) = SETTINGS.iter().find_map(|d| match d.target {
+            Target::OutputSize { width_at, height_at } => Some((width_at, height_at)),
+            _ => None,
+        }) {
+            // SAFETY: the caller's block; the offsets lie inside it (the table).
+            let (w, h) = unsafe { (read(block, width_at, Kind::U32) as u32, read(block, height_at, Kind::U32) as u32) };
+            larp_gpu::set_present_size(w, h);
+            println!("resolution     the window's picture this run: {w}x{h}");
+        }
         println!(
             "settings       the title's first settings apply: {}",
             if ours.is_empty() {
