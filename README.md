@@ -302,6 +302,22 @@ Every change is behind its switch; "on" means `series-x.cmd` and
 made in play, kept with the other caches (`%LOCALAPPDATA%\larp\cache\pipelines`, or
 `LARP_CACHE_DIR`) and made at the next start's menu.
 
+Also on by default, each with a way to turn it off:
+
+- `LARP_AUDIO_HELPER=fast`, `LARP_WARM=used` (`warm_up = all` in options.ini, or the launcher's Pipeline
+  warm-up row, makes every known pipeline at the start instead), `LARP_BACKBUFFER_BUDGET=fit`,
+  `LARP_MEMORY_SAVER=1`, `LARP_DRIVER_CACHE_TRIM=1`.
+- Dynamic weather and season fixes (from larp-dilih, by sov87): `LARP_WEATHER_FIX=0` turns them off.
+- Kept-texture cap, a 24th of the card's memory target within 128 MiB to 1 GiB (from larp-dilih):
+  `LARP_KEPT_AUTO_CAP=0` turns it off, `LARP_KEPT_MAX_MB` sets a cap of your own.
+- NVIDIA shader heap (from larp-dilih, against 0x887A0005 device-removed crashes): `bandaid.exe nvprofile`
+  puts a 2048 MiB heap (1024 MiB under 12 GB) into the driver's profile "larp" for bandaid.exe.
+  `configure.cmd` and the first launch run it (`scripts
+vprofile.ps1`; one administrator prompt).
+  `LARP_NVPROFILE=0` skips it; deleting the profile undoes it.
+- GPU breadcrumbs for one start after a device-removed crash (from larp-dilih), so a repeat names the
+  command that failed: `LARP_D3D12_DRED=0` keeps them off, `LARP_D3D12_DRED=1` always on.
+
 ## Credits
 
 - **Marvisak and the contributors of the upstream project** this is a

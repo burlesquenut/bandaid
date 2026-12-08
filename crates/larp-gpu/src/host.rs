@@ -2055,6 +2055,9 @@ fn create() -> windows::core::Result<Host> {
     // And NVIDIA's Aftermath takes no device made before it was enabled.
     #[cfg(feature = "aftermath")]
     crate::aftermath::enable();
+    // And NVIDIA's driver applies this program's profile to the process,
+    // which has the shader heap setting from here on (larp-dilih).
+    crate::nvprofile::apply();
     // And Skodar (Streamline), where its frame generation was chosen, takes
     // the device and makes the graphics queue's proxy from it.
     crate::skodar::init();
@@ -2909,9 +2912,50 @@ fn record_twin_copy(
 /// without, the program of each of the title's draws and dispatches
 /// ([`HostList::note_program`]), so the report of either names the programs
 /// the card stood in.
+/// Device-removed data (breadcrumbs, the faulting address): with
+/// `LARP_D3D12_DRED` set (`0` keeps it off), or for one start after a run
+/// whose device was removed without it (larp-dilih: the mark
+/// [`DRED_MARK`] in the cache, written at the removal).
 pub(crate) fn dred_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LARP_D3D12_DRED").is_some())
+    *ON.get_or_init(|| {
+        let mark = crate::pipeline::cache_dir().map(|d| d.join(DRED_MARK));
+        let marked = mark.as_ref().is_some_and(|m| m.exists());
+        let on = dred_wanted(std::env::var("LARP_D3D12_DRED").ok().as_deref(), marked);
+        if on && marked && std::env::var_os("LARP_D3D12_DRED").is_none() {
+            let _ = mark.as_ref().map(std::fs::remove_file);
+            tracing::warn!(
+                "device-removed data: on for this start, as the last run's device was removed without it                  (LARP_D3D12_DRED=0 keeps it off)"
+            );
+        }
+        on
+    })
+}
+
+/// The file whose presence turns device-removed data on for the next start ([`dred_on`]).
+const DRED_MARK: &str = "dred-next-start";
+
+/// [`dred_on`] from `LARP_D3D12_DRED` (`env`) and the mark of a removal without it.
+fn dred_wanted(env: Option<&str>, marked: bool) -> bool {
+    match env {
+        Some("0") => false,
+        Some(_) => true,
+        None => marked,
+    }
+}
+
+/// The device was removed with device-removed data off: on for the next start ([`dred_on`]),
+/// unless `LARP_D3D12_DRED=0` keeps it off. What the report says of it.
+fn dred_next_start() -> &'static str {
+    if std::env::var("LARP_D3D12_DRED").as_deref() == Ok("0") {
+        return "; no breadcrumbs (device-removed data off by LARP_D3D12_DRED=0)";
+    }
+    match crate::pipeline::cache_dir().map(|d| std::fs::write(d.join(DRED_MARK), b"")) {
+        Some(Ok(())) => {
+            "; no breadcrumbs (device-removed data was off: the next start turns it on once; LARP_D3D12_DRED=1              always)"
+        }
+        _ => "; no breadcrumbs (device-removed data was off: LARP_D3D12_DRED=1 turns it on)",
+    }
 }
 
 /// Indirect mesh dispatches since the last frame line: the largest group
@@ -10313,6 +10357,9 @@ impl Host {
     /// command in a diagnostics build, the program in one without; or, in
     /// lists that never started, the pipelines they bind).
     fn removal_data(&self, runs: &[&HostList]) -> String {
+        if !dred_on() {
+            return dred_next_start().to_owned();
+        }
         let Ok(dred) = self.device.cast::<ID3D12DeviceRemovedExtendedData1>() else {
             // vkd3d-proton has only the settings, as stubs: no data.
             return if dred_on() { "; no device-removed data from this D3D12".to_owned() } else { String::new() };

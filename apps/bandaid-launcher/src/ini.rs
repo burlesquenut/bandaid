@@ -5,10 +5,11 @@
 use std::path::{Path, PathBuf};
 
 /// The keys launch.ps1 takes, with its defaults for a key left out.
-pub const KEYS: [(&str, &str); 7] = [
+pub const KEYS: [(&str, &str); 8] = [
     ("frame_rate", "60"),
     ("resolution", "default"),
     ("stream_budget", "default"),
+    ("warm_up", "used"),
     ("cache_dir", "default"),
     ("data_dir", "default"),
     ("dlss_dir", "none"),
@@ -38,6 +39,11 @@ resolution = default
 ; fills (the VRAM row of the panel, F9). The game drops texture detail to fit; too low and
 ; textures load and drop in turn. A number at or above the game's own changes nothing.
 stream_budget = default
+
+; Which compiled pipelines the start prepares: used (those earlier runs drew with, about 5,000:
+; a quick start, others are made the first time they are drawn, which can stutter once) or all
+; (every pipeline the game is known to make, about 100,000: a longer first start, no compiling in play).
+warm_up = used
 
 ; Where the translated shaders and compiled pipelines are kept, and the game's saves and
 ; settings: default is larp's own folders (%LOCALAPPDATA%\\larp\\cache and \\data), so what larp
@@ -211,6 +217,7 @@ pub fn check(key: &str, value: &str) -> Option<String> {
         "frame_rate" if !["30", "40", "60"].contains(&v.as_str()) => {
             Some(format!("frame_rate is 30, 40 or 60, not {value}"))
         }
+        "warm_up" if !["used", "all"].contains(&v.as_str()) => Some(format!("warm_up is used or all, not {value}")),
         "stream_budget" if v != "default" && !digits(&v, 1, 7) => {
             Some(format!("stream_budget is default or a number of MB (as 2000), not {value}"))
         }

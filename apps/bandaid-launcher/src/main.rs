@@ -71,6 +71,7 @@ enum Item {
     FrameRate,
     Resolution,
     StreamBudget,
+    WarmUp,
     Folder(usize),
     PlayX,
     PlayS,
@@ -80,7 +81,7 @@ enum Item {
 
 const PAGES: [(&str, &[Item]); 4] = [
     ("GAME", &[Item::Program, Item::Runtime]),
-    ("PICTURE", &[Item::FrameRate, Item::Resolution, Item::StreamBudget]),
+    ("PICTURE", &[Item::FrameRate, Item::Resolution, Item::StreamBudget, Item::WarmUp]),
     ("FOLDERS", &[Item::Folder(0), Item::Folder(1), Item::Folder(2), Item::Folder(3)]),
     ("PLAY", &[Item::PlayX, Item::PlayS, Item::SkipIntro, Item::Log]),
 ];
@@ -289,13 +290,14 @@ impl App {
             Item::FrameRate => list(&["30", "40", "60"], "frame_rate"),
             Item::Resolution => list(&RESOLUTIONS, "resolution"),
             Item::StreamBudget => list(&BUDGETS, "stream_budget"),
+            Item::WarmUp => list(&["used", "all"], "warm_up"),
             _ => ("", Vec::new()),
         }
     }
 
     fn step(&mut self, item: Item, dir: i32, owner: HWND) {
         match item {
-            Item::FrameRate | Item::Resolution | Item::StreamBudget => {
+            Item::FrameRate | Item::Resolution | Item::StreamBudget | Item::WarmUp => {
                 let (key, list) = self.choices(item);
                 let now = self.ini.get(key);
                 let at = list.iter().position(|c| c.eq_ignore_ascii_case(&now)).unwrap_or(0) as i32;
@@ -323,7 +325,7 @@ impl App {
 
     fn reset(&mut self, item: Item) {
         match item {
-            Item::FrameRate | Item::Resolution | Item::StreamBudget => {
+            Item::FrameRate | Item::Resolution | Item::StreamBudget | Item::WarmUp => {
                 let (key, _) = self.choices(item);
                 self.set_option(key, ini::default_of(key));
             }
@@ -427,7 +429,7 @@ impl App {
         match item {
             Item::Program => self.browse_program(owner),
             Item::Runtime => self.fetch_runtime(owner),
-            Item::FrameRate | Item::Resolution | Item::StreamBudget | Item::SkipIntro => self.step(item, 1, owner),
+            Item::FrameRate | Item::Resolution | Item::StreamBudget | Item::WarmUp | Item::SkipIntro => self.step(item, 1, owner),
             Item::Folder(i) => self.browse_folder(i, owner),
             Item::PlayX => self.launch(false, owner),
             Item::PlayS => self.launch(true, owner),
@@ -498,7 +500,7 @@ impl App {
                     hints: page_keys(vec![(vec!["A", "Enter"], "Fetch".into(), Act::Activate)]),
                 }
             }
-            Item::FrameRate | Item::Resolution | Item::StreamBudget => {
+            Item::FrameRate | Item::Resolution | Item::StreamBudget | Item::WarmUp => {
                 let (key, list) = self.choices(item);
                 let now = self.ini.get(key);
                 let at = list.iter().position(|c| c.eq_ignore_ascii_case(&now)).unwrap_or(0);
@@ -510,6 +512,7 @@ impl App {
                 let label = match item {
                     Item::FrameRate => "Frame rate",
                     Item::Resolution => "Resolution",
+                    Item::WarmUp => "Pipeline warm-up",
                     _ => "Stream budget",
                 };
                 RowView {

@@ -29,7 +29,7 @@ if (-not (Test-Path $title -PathType Leaf)) { throw "no game at ${title}: run co
 
 # options.ini: `key = value` lines, `;` starts a comment. A key left out keeps the value below.
 $ini = Join-Path $here 'options.ini'
-$opt = @{ frame_rate = '60'; stream_budget = 'default'; resolution = 'default'; cache_dir = 'default'; data_dir = 'default'; dlss_dir = 'none'; fsr_dir = 'none' }
+$opt = @{ frame_rate = '60'; stream_budget = 'default'; warm_up = 'used'; resolution = 'default'; cache_dir = 'default'; data_dir = 'default'; dlss_dir = 'none'; fsr_dir = 'none' }
 if (Test-Path $ini) {
     foreach ($line in Get-Content $ini) {
         $t = ($line -replace '[;#].*$', '').Trim()
@@ -45,6 +45,9 @@ if ($opt['frame_rate'] -notin '30', '40', '60') {
 }
 if ($opt['stream_budget'] -notmatch '^(default|[1-9][0-9]{0,6})$') {
     throw "${ini}: stream_budget is default or a number of MB (as 2000), not $($opt['stream_budget'])"
+}
+if ($opt['warm_up'] -notin 'used', 'all') {
+    throw "${ini}: warm_up is used or all, not $($opt['warm_up'])"
 }
 if ($opt['resolution'] -notmatch '^(default|[1-9][0-9]{2,4}x[1-9][0-9]{2,4})$') {
     throw "${ini}: resolution is default or a size (as 1920x1080), not $($opt['resolution'])"
@@ -72,6 +75,8 @@ foreach ($k in 'cache_dir', 'data_dir', 'dlss_dir', 'fsr_dir') {
     if ($opt[$k] -notin 'default', 'none' -and -not [IO.Path]::IsPathRooted($opt[$k])) { $opt[$k] = Join-Path $here $opt[$k] }
 }
 $env:LARP_FRAME_RATE = $opt['frame_rate']
+# warm_up = all: every listed pipeline made at the start (LARP_WARM=all), not only those earlier runs drew with.
+if ($opt['warm_up'] -eq 'all') { $env:LARP_WARM = 'all' }
 if ($opt['resolution'] -ne 'default') { $env:LARP_RESOLUTION = $opt['resolution'] }
 if ($opt['cache_dir'] -ne 'default') { $env:LARP_CACHE_DIR = $opt['cache_dir'] }
 if ($opt['data_dir'] -ne 'default') { $env:LARP_DATA_DIR = $opt['data_dir'] }
@@ -91,6 +96,9 @@ Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' }
 Write-Host "options.ini: $($opt['frame_rate']) frames a second, resolution $($opt['resolution']), stream budget $($opt['stream_budget'])"
 Write-Host "cache: $(if ($env:LARP_CACHE_DIR) { $env:LARP_CACHE_DIR } else { 'larp''s own (%LOCALAPPDATA%\larp\cache)' })"
 Write-Host "log:  $log"
+# NVIDIA's shader heap, once per PC (scripts
+vprofile.ps1; LARP_NVPROFILE=0 skips it).
+& (Join-Path $PSScriptRoot 'nvprofile.ps1') -Exe $exe -Once
 $p = Start-Process -FilePath $exe -ArgumentList $args_ -NoNewWindow -PassThru `
     -RedirectStandardOutput $log -RedirectStandardError "$log.err"
 $null = $p.Handle

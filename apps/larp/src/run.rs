@@ -174,6 +174,7 @@ pub fn run(
     // The title's 16-bit range allocator: its slot ensure under the allocator's lock (upstream PR #466, issue #395).
     crate::hooks::range_allocator(&hash, image.base());
     crate::hooks::rain_height_range(&hash, image.base());
+    crate::weather::install(&hash, image.base());
     crate::copyback::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     #[cfg(feature = "diagnostics")]
     crate::hooks::mip_counts(&hash, image.base());
