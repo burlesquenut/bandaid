@@ -1,0 +1,54 @@
+[package]
+name = "larp"
+description = "Command-line front end: inspect, census, convert, run."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "bandaid"
+path = "src/main.rs"
+
+[dependencies]
+larp-core.workspace = true
+larp-pe.workspace = true
+larp-loader.workspace = true
+larp-hle.workspace = true
+larp-shader = { workspace = true, features = ["host"] }
+larp-game.workspace = true
+anyhow.workspace = true
+blake3.workspace = true
+memchr.workspace = true
+clap.workspace = true
+walkdir.workspace = true
+larp-tracy.workspace = true
+tracing.workspace = true
+# bandaid: mimalloc as the process's Rust allocator, only with `--features mimalloc` (a measuring
+# build); the normal build keeps the system heap.
+mimalloc = { version = "0.1", optional = true, default-features = false }
+
+[features]
+# Debug-level logs and the debugging switches (frame capture, stack dumps,
+# the host debug layer, scripted keys). Off in a plain release build.
+diagnostics = [
+    "larp-core/diagnostics",
+    "larp-hle/diagnostics",
+    "larp-loader/diagnostics",
+    "larp-shader/diagnostics",
+]
+# A Tracy profiler client (`larp-tracy`): zones, frame marks, plots and
+# thread names for `tracy-profiler` or `tracy-capture` to read. Off in the
+# release and diag builds.
+tracy = ["larp-tracy/tracy"]
+# NVIDIA's Aftermath on Windows (`larp-gpu` `aftermath.rs`, `LARP_AFTERMATH`): built only
+# when asked for (`--features aftermath`).
+aftermath = ["larp-hle/aftermath"]
+# bandaid: mimalloc as the global allocator (`main.rs`), for a measuring pair.
+mimalloc = ["dep:mimalloc"]
+# bandaid: writes the profile counts at a set time (`main.rs` `pgo_writer`), for a `-Cprofile-generate` build only.
+pgo-gen = []
+
+[lints]
+workspace = true

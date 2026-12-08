@@ -1,0 +1,3 @@
+Dear ImGui 1.93.1 (MIT, LICENSE.txt), from https://github.com/ocornut/imgui tag v1.93.1
+(commit 1ddd7ee13d12cf2663ca175141e38398fab39711): the core files and backends/imgui_impl_dx12,
+unmodified. Built by crates/larp-imgui.
