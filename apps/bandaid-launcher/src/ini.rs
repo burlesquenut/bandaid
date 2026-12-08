@@ -30,7 +30,8 @@ pub const TEMPLATE: &str = "\
 ; frame-rate cap of the menu in the game (F10).
 frame_rate = 60
 
-; The game's output size: default (the one in the game's settings), or a size, as 1920x1080.
+; The game's output size: default (F10's choice, else the largest size that fits your main screen),
+; or a size, as 1920x1080.
 ; A size wider than 16:9 (2560x1080, 3440x1440) runs natively ultrawide.
 resolution = default
 

@@ -2750,6 +2750,10 @@ pub fn patch_backbuffer_budget(sites: &[(usize, u8, u32); 2], base: usize, w: u3
             Err(e) => tracing::warn!("hook: back-buffer budget at title+{rva:#x} not patched: {e}"),
         }
     }
+    if patched == 2 {
+        // Room for the 4K UI plane: the settings turn it on (`larp_hle::settings` `ui_layout`).
+        larp_hle::settings::ui_plane_room();
+    }
     tracing::info!("hook: back-buffer block of {size:#x} bytes for a {w}x{h} output (the UI plane at 4K), {patched} of 2 budgets patched");
 }
 

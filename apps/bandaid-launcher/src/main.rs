@@ -58,8 +58,8 @@ const ABOUT_LINES: u32 = 4;
 /// The dark behind the menu's translucent plate.
 const BACKDROP: [f32; 4] = [0.024, 0.024, 0.035, 1.0];
 
-const RESOLUTIONS: [&str; 8] =
-    ["default", "1280x720", "1600x900", "1920x1080", "2560x1080", "2560x1440", "3440x1440", "3840x2160"];
+const RESOLUTIONS: [&str; 9] =
+    ["default", "1280x720", "1600x900", "1920x1080", "2560x1080", "2560x1440", "3440x1440", "5120x1440", "3840x2160"];
 const BUDGETS: [&str; 10] = ["default", "1000", "1500", "2000", "2500", "3000", "3500", "4000", "5000", "6000"];
 const FOLDER_KEYS: [&str; 4] = ["cache_dir", "data_dir", "dlss_dir", "fsr_dir"];
 const FOLDER_LABELS: [&str; 4] = ["Cache folder", "Data folder", "DLSS folder", "FSR folder"];

@@ -150,6 +150,37 @@ fn parse(s: &Setting, value: &str) -> Option<Pick> {
 /// The environment's value for `s`, if a variable fixes it.
 /// Whether an output of `w` x `h` is wider than 16:9 (21:9, 32:9): one made
 /// the title's own display mode (`apps/larp` `ultrawide_output`).
+/// The main display's size in pixels, as its current mode has it.
+fn desktop_size() -> Option<(u32, u32)> {
+    use windows_sys::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
+    // SAFETY: a zeroed DEVMODEW with its size set, filled by the call; a null
+    // device is the main display.
+    unsafe {
+        let mut m: DEVMODEW = std::mem::zeroed();
+        m.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+        (EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &mut m) != 0 && m.dmPelsWidth > 0 && m.dmPelsHeight > 0)
+            .then_some((m.dmPelsWidth, m.dmPelsHeight))
+    }
+}
+
+/// The index of `def`'s choice for a display of `display`: its own size where
+/// listed, else the largest that fits inside it (one wider than 16:9 only
+/// for a display wider than 16:9).
+fn fitting_choice(def: &Setting, display: (u32, u32)) -> Option<usize> {
+    let sizes = def.choices.iter().map(|c| size_of(c.value)).collect::<Vec<_>>();
+    if let Some(i) = sizes.iter().position(|&s| s == display) {
+        return Some(i);
+    }
+    sizes
+        .iter()
+        .enumerate()
+        .filter(|&(_, &(w, h))| {
+            w <= display.0 && h <= display.1 && (!wider_than_16_9((w, h)) || wider_than_16_9(display))
+        })
+        .max_by_key(|&(_, &(w, h))| u64::from(w) * u64::from(h))
+        .map(|(i, _)| i)
+}
+
 pub fn wider_than_16_9((w, h): (u32, u32)) -> bool {
     u64::from(w) * 9 > u64::from(h) * 16
 }
@@ -386,8 +417,18 @@ pub fn load(path: PathBuf) {
             ),
         }
     }
+    let mut auto_output = None;
     for o in &mut opts {
         o.running = o.wanted;
+        // No resolution in the file or the environment: the largest listed size
+        // that fits the main display, not the title's own (4K as a Series X,
+        // which a smaller screen shows shrunk, its HUD made for a television).
+        if matches!(o.def.target, Target::OutputSize { .. }) && o.env.is_none() && o.running.is_none() {
+            if let Some(i) = desktop_size().and_then(|d| fitting_choice(o.def, d)) {
+                o.running = Some(i);
+                auto_output = Some(i);
+            }
+        }
         ours(o.def.target, o.written());
     }
     let set: Vec<String> = opts
@@ -425,6 +466,9 @@ pub fn load(path: PathBuf) {
     for o in opts.iter().filter(|o| matches!(o.def.target, Target::OutputSize { .. })) {
         let given = match (&o.env, o.running) {
             (Some((_, v)), _) => format!("{} from {}", o.number(*v), o.def.env.unwrap_or_default()),
+            (None, Some(i)) if auto_output == Some(i) && o.wanted.is_none() => {
+                format!("{} (the largest listed size that fits the main display; resolution in F10 or LARP_RESOLUTION picks another)", o.def.choices[i].text)
+            }
             (None, Some(i)) => format!("{} from {}", o.def.choices[i].text, path.display()),
             (None, None) => "the title's own, its saved setting".to_owned(),
         };
@@ -673,6 +717,28 @@ fn floor_with(key: &str, written: Option<f64>, title: f64, sun_floor: bool) -> O
 }
 
 #[cfg(test)]
+mod default_output_tests {
+    use super::{SETTINGS, fitting_choice, size_of};
+
+    fn pick(display: (u32, u32)) -> Option<(u32, u32)> {
+        let def = SETTINGS.iter().find(|d| d.key == "resolution").unwrap();
+        fitting_choice(def, display).map(|i| size_of(def.choices[i].value))
+    }
+
+    #[test]
+    fn the_default_output_fits_the_main_display() {
+        assert_eq!(pick((2560, 1440)), Some((2560, 1440)));
+        assert_eq!(pick((3440, 1440)), Some((3440, 1440)));
+        assert_eq!(pick((3840, 2160)), Some((3840, 2160)));
+        assert_eq!(pick((1920, 1200)), Some((1920, 1080)));
+        assert_eq!(pick((2560, 1600)), Some((2560, 1440)));
+        assert_eq!(pick((3840, 1600)), Some((3440, 1440)));
+        assert_eq!(pick((1366, 768)), Some((1280, 720)));
+        assert_eq!(pick((1024, 768)), None);
+    }
+}
+
+#[cfg(test)]
 mod floor_tests {
     use super::floor_with;
 
@@ -702,6 +768,63 @@ mod floor_tests {
         assert_eq!(floor_with("bvh_quality", None, 0.0, false), None);
         assert_eq!(floor_with("bvh_quality", Some(2.0), 2.0, false), Some(2.0));
         assert_eq!(floor_with("rt_local_shadows", None, 0.0, false), None);
+    }
+}
+
+/// The back-buffer block has room for a 4K UI plane (`apps/larp` hooks'
+/// `patch_backbuffer_budget`).
+static UI_PLANE_ROOM: AtomicBool = AtomicBool::new(false);
+
+/// Told by the back-buffer budget patch, before the title runs.
+pub fn ui_plane_room() {
+    UI_PLANE_ROOM.store(true, Ordering::Relaxed);
+}
+
+/// The output size of this run's first apply (`(0, 0)` before it).
+static RUN_OUTPUT: Mutex<(u32, u32)> = Mutex::new((0, 0));
+
+/// Retail b99f876b: the UI plane (the video settings' `uiOverlay` +0x638 and
+/// `uiResolution` +0x63C, +0x640), as larp-dilih's `ui_layout` sets it. With it
+/// on, the title draws its interface into a plane of its own at that size and
+/// hands both planes over (`larp_gpu` planes stretches each over the window).
+/// Below 4K it is on at 4K, where the back-buffer block has room for it; left
+/// as the title saved it, the interface laid out for 4K was drawn into the
+/// smaller picture and showed far too large. At 4K it is off. Every apply,
+/// with the run's size from its first (the title makes its back buffers once).
+///
+/// # Safety
+/// `block` must be the title's settings block, writable.
+unsafe fn ui_layout(block: *mut u8, first: bool) {
+    let Some((width_at, height_at)) = SETTINGS.iter().find_map(|d| match d.target {
+        Target::OutputSize { width_at, height_at } => Some((width_at, height_at)),
+        _ => None,
+    }) else {
+        return;
+    };
+    let mut run = RUN_OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: inside the block (the table), by the caller.
+    unsafe {
+        if first {
+            *run = (read(block, width_at, Kind::U32) as u32, read(block, height_at, Kind::U32) as u32);
+            println!(
+                "ui layout      output {}x{}; the title's UI plane as it came: on {}, {}x{}",
+                run.0,
+                run.1,
+                read(block, 0x638, Kind::Bool),
+                read(block, 0x63C, Kind::U32),
+                read(block, 0x640, Kind::U32)
+            );
+        }
+        match *run {
+            (0, _) | (_, 0) => {}
+            (3840, 2160) => write(block, 0x638, Kind::Bool, 0.0),
+            _ if UI_PLANE_ROOM.load(Ordering::Relaxed) => {
+                write(block, 0x638, Kind::Bool, 1.0);
+                write(block, 0x63C, Kind::U32, 3840.0);
+                write(block, 0x640, Kind::U32, 2160.0);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -747,6 +870,8 @@ pub unsafe fn applying(block: *mut u8) {
             }
         }
     }
+    // SAFETY: the caller's block, writable.
+    unsafe { ui_layout(block, first) };
     if first {
         // The window's picture keeps the run's output size when the title's UI
         // plane is larger (4K on every output; `larp_gpu::output_mode`).
