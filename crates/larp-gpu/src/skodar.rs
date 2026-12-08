@@ -306,15 +306,10 @@ fn requirements(sl: &Sl, feature: u32) -> String {
     )
 }
 
-/// The adapter the host device is made on (the first: `D3D12CreateDevice`
-/// with none named), by its LUID.
+/// The adapter the host device is made on (`crate::host` chooses it: the
+/// default one, or a discrete card beside an integrated default), by its LUID.
 fn default_adapter_luid() -> Option<windows::Win32::Foundation::LUID> {
-    // SAFETY: plain DXGI queries.
-    unsafe {
-        let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
-        let adapter = factory.EnumAdapters1(0).ok()?;
-        Some(adapter.GetDesc1().ok()?.AdapterLuid)
-    }
+    crate::host::host_adapter_luid()
 }
 
 fn wide(path: &Path) -> Vec<u16> {
