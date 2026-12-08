@@ -312,8 +312,7 @@ Also on by default, each with a way to turn it off:
   `LARP_KEPT_AUTO_CAP=0` turns it off, `LARP_KEPT_MAX_MB` sets a cap of your own.
 - NVIDIA shader heap (from larp-dilih, against 0x887A0005 device-removed crashes): `bandaid.exe nvprofile`
   puts a 2048 MiB heap (1024 MiB under 12 GB) into the driver's profile "larp" for bandaid.exe.
-  `configure.cmd` and the first launch run it (`scripts
-vprofile.ps1`; one administrator prompt).
+  `configure.cmd` and the first launch run it (`scripts\nvprofile.ps1`; one administrator prompt).
   `LARP_NVPROFILE=0` skips it; deleting the profile undoes it.
 - GPU breadcrumbs for one start after a device-removed crash (from larp-dilih), so a repeat names the
   command that failed: `LARP_D3D12_DRED=0` keeps them off, `LARP_D3D12_DRED=1` always on.

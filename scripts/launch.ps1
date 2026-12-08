@@ -96,8 +96,7 @@ Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' }
 Write-Host "options.ini: $($opt['frame_rate']) frames a second, resolution $($opt['resolution']), stream budget $($opt['stream_budget'])"
 Write-Host "cache: $(if ($env:LARP_CACHE_DIR) { $env:LARP_CACHE_DIR } else { 'larp''s own (%LOCALAPPDATA%\larp\cache)' })"
 Write-Host "log:  $log"
-# NVIDIA's shader heap, once per PC (scripts
-vprofile.ps1; LARP_NVPROFILE=0 skips it).
+# NVIDIA's shader heap, once per PC (scripts\nvprofile.ps1; LARP_NVPROFILE=0 skips it).
 & (Join-Path $PSScriptRoot 'nvprofile.ps1') -Exe $exe -Once
 $p = Start-Process -FilePath $exe -ArgumentList $args_ -NoNewWindow -PassThru `
     -RedirectStandardOutput $log -RedirectStandardError "$log.err"
