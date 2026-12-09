@@ -1098,6 +1098,38 @@ fn add(i: usize, n: u64) {
     }
 }
 
+/// Refusals for the budget in one frame line's period from which a budget asked for at launch is said to keep
+/// the pool full; start-up blips are a few (larpcity 1bbec0a, #4320: 7 to 28 million a minute).
+const STARVED_REFUSALS: f64 = 10_000.0;
+
+/// Whether [`budget_starved`] has warned.
+static STARVED_SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether `refused` loads in one period show a budget asked for at launch (`asked`, bytes; 0: none) keeping
+/// the pool full.
+fn starved_by_asked(asked: u64, refused: f64) -> bool {
+    asked != 0 && refused >= STARVED_REFUSALS
+}
+
+/// Says once, as a warning, that the budget asked for at launch (options.ini `stream_budget`) refuses the
+/// title's streamed loads by the thousands: the title asks for them again, so models and textures stay
+/// low-detail or missing. `LARP_BUDGET_WARN=0` keeps it quiet.
+fn budget_starved(refused: f64) {
+    let asked = ASKED.load(Relaxed) & !0xFFFF;
+    if !starved_by_asked(asked, refused) || STARVED_SAID.load(Relaxed) {
+        return;
+    }
+    if std::env::var("LARP_BUDGET_WARN").is_ok_and(|v| v.trim() == "0") {
+        return;
+    }
+    STARVED_SAID.store(true, Relaxed);
+    tracing::warn!(
+        "streamed memory: the budget of {} MB asked for at launch (options.ini stream_budget) refused {:.0}          streamed loads in the last report; the title asks for them again, so models and textures stay          lower-detail or missing. If the card has the memory, raise stream_budget or set it back to default          (LARP_BUDGET_WARN=0 hides this)",
+        asked >> 20,
+        refused
+    );
+}
+
 /// The allocator's frame line, in every build, beside the line of changes
 /// of title memory's mapping (`crate::host`).
 pub(crate) fn line(frames: f64) {
@@ -1105,6 +1137,7 @@ pub(crate) fn line(frames: f64) {
         return;
     }
     let c: [f64; COUNTS] = std::array::from_fn(|i| FRAME[i].swap(0, Relaxed) as f64 / frames);
+    budget_starved(c[REFUSED_BUDGET] * frames);
     let (counted, resting) = state().as_ref().map_or((0, 0), |s| (s.counted, s.resting.len()));
     let t = title();
     // SAFETY: the title's counters, eight bytes each in its image; read
@@ -1157,4 +1190,17 @@ pub(crate) fn line(frames: f64) {
         mb(crate::mips::given_up_bytes()),
         BREACHES.load(Relaxed),
     );
+}
+
+#[cfg(test)]
+mod starved_tests {
+    use super::starved_by_asked;
+
+    #[test]
+    fn only_a_budget_asked_for_and_thousands_refused_warn() {
+        assert!(starved_by_asked(2600 << 20, 28_034_417.0));
+        assert!(!starved_by_asked(0, 28_034_417.0));
+        assert!(!starved_by_asked(2600 << 20, 9_999.0));
+        assert!(starved_by_asked(2600 << 20, 10_000.0));
+    }
 }

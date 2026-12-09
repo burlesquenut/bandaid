@@ -7,7 +7,7 @@
 //! Keys: arrows, Enter, Escape, Q/E (or Tab, Page Up/Down) for the pages, R for an option's default, M to
 //! minimise; a pad's d-pad, A, B, Y and shoulders; the mouse on tabs, rows, arrows and keys.
 //!
-//! `bandaid-launcher --screenshot <file.png> [--page game|picture|folders|play]` draws the window's picture to a
+//! `bandaid-launcher --screenshot <file.png> [--page game|picture|folders|controller|play]` draws the window's picture to a
 //! PNG without opening a window, and starts nothing.
 
 #![windows_subsystem = "windows"]
@@ -70,8 +70,14 @@ enum Item {
     Runtime,
     FrameRate,
     Resolution,
+    DisplayMode,
+    Monitor,
+    Priority,
+    DsTriggers,
+    DsLightbar,
     StreamBudget,
     WarmUp,
+    MfgUnlocker,
     Folder(usize),
     PlayX,
     PlayS,
@@ -79,11 +85,12 @@ enum Item {
     Log,
 }
 
-const PAGES: [(&str, &[Item]); 4] = [
+const PAGES: [(&str, &[Item]); 5] = [
     ("GAME", &[Item::Program, Item::Runtime]),
-    ("PICTURE", &[Item::FrameRate, Item::Resolution, Item::StreamBudget, Item::WarmUp]),
+    ("PICTURE", &[Item::FrameRate, Item::Resolution, Item::DisplayMode, Item::Monitor, Item::StreamBudget, Item::MfgUnlocker]),
     ("FOLDERS", &[Item::Folder(0), Item::Folder(1), Item::Folder(2), Item::Folder(3)]),
-    ("PLAY", &[Item::PlayX, Item::PlayS, Item::SkipIntro, Item::Log]),
+    ("CONTROLLER", &[Item::DsTriggers, Item::DsLightbar]),
+    ("PLAY", &[Item::PlayX, Item::PlayS, Item::SkipIntro, Item::WarmUp, Item::Priority, Item::Log]),
 ];
 
 /// What a key of the foot does.
@@ -170,6 +177,34 @@ fn file_name(p: &Path) -> String {
 fn short(path: &str, max: usize) -> String {
     let n = path.chars().count();
     if n <= max { path.to_owned() } else { format!("\u{2026}{}", path.chars().skip(n - max + 1).collect::<String>()) }
+}
+
+/// The connected displays as Windows numbers them (`\\.\DISPLAY2` is 2), with their sizes, in that order.
+fn monitors() -> Vec<(u32, i32, i32)> {
+    use windows::Win32::Foundation::{LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW};
+    unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> windows::core::BOOL {
+        // SAFETY: `data` is the Vec below, alive for the enumeration.
+        let found = unsafe { &mut *(data.0 as *mut Vec<(u32, i32, i32)>) };
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        // SAFETY: a MONITORINFOEXW with its size set.
+        if unsafe { GetMonitorInfoW(m, (&raw mut info).cast()) }.as_bool() {
+            let n = info.szDevice.iter().position(|c| *c == 0).unwrap_or(info.szDevice.len());
+            let name = String::from_utf16_lossy(&info.szDevice[..n]);
+            let number = name.to_ascii_uppercase().rsplit_once("DISPLAY").and_then(|(_, d)| d.parse().ok());
+            if let Some(number) = number {
+                let r = info.monitorInfo.rcMonitor;
+                found.push((number, r.right - r.left, r.bottom - r.top));
+            }
+        }
+        true.into()
+    }
+    let mut found = Vec::new();
+    // SAFETY: the callback only writes into `found`.
+    let _ = unsafe { EnumDisplayMonitors(None, None, Some(each), LPARAM(&raw mut found as isize)) };
+    found.sort_unstable();
+    found
 }
 
 fn capital(text: &str) -> String {
@@ -289,15 +324,26 @@ impl App {
         match item {
             Item::FrameRate => list(&["30", "40", "60"], "frame_rate"),
             Item::Resolution => list(&RESOLUTIONS, "resolution"),
+            Item::DisplayMode => list(&["window", "borderless"], "display_mode"),
+            Item::Monitor => {
+                let numbers = monitors().into_iter().map(|m| m.0.to_string()).collect::<Vec<_>>();
+                let mut all = vec!["main"];
+                all.extend(numbers.iter().map(String::as_str));
+                list(&all, "monitor")
+            }
+            Item::Priority => list(&["normal", "above", "high"], "priority"),
+            Item::DsTriggers => list(&["auto", "on", "off"], "ds_triggers"),
+            Item::DsLightbar => list(&["default", "red", "amber", "white", "magenta", "off"], "ds_lightbar"),
             Item::StreamBudget => list(&BUDGETS, "stream_budget"),
             Item::WarmUp => list(&["used", "all"], "warm_up"),
+            Item::MfgUnlocker => list(&["off", "on"], "mfg_unlocker"),
             _ => ("", Vec::new()),
         }
     }
 
     fn step(&mut self, item: Item, dir: i32, owner: HWND) {
         match item {
-            Item::FrameRate | Item::Resolution | Item::StreamBudget | Item::WarmUp => {
+            Item::FrameRate | Item::Resolution | Item::DisplayMode | Item::Monitor | Item::Priority | Item::DsTriggers | Item::DsLightbar | Item::StreamBudget | Item::WarmUp | Item::MfgUnlocker => {
                 let (key, list) = self.choices(item);
                 let now = self.ini.get(key);
                 let at = list.iter().position(|c| c.eq_ignore_ascii_case(&now)).unwrap_or(0) as i32;
@@ -325,7 +371,7 @@ impl App {
 
     fn reset(&mut self, item: Item) {
         match item {
-            Item::FrameRate | Item::Resolution | Item::StreamBudget | Item::WarmUp => {
+            Item::FrameRate | Item::Resolution | Item::DisplayMode | Item::Monitor | Item::Priority | Item::DsTriggers | Item::DsLightbar | Item::StreamBudget | Item::WarmUp | Item::MfgUnlocker => {
                 let (key, _) = self.choices(item);
                 self.set_option(key, ini::default_of(key));
             }
@@ -429,7 +475,7 @@ impl App {
         match item {
             Item::Program => self.browse_program(owner),
             Item::Runtime => self.fetch_runtime(owner),
-            Item::FrameRate | Item::Resolution | Item::StreamBudget | Item::WarmUp | Item::SkipIntro => self.step(item, 1, owner),
+            Item::FrameRate | Item::Resolution | Item::DisplayMode | Item::Monitor | Item::Priority | Item::DsTriggers | Item::DsLightbar | Item::StreamBudget | Item::WarmUp | Item::MfgUnlocker | Item::SkipIntro => self.step(item, 1, owner),
             Item::Folder(i) => self.browse_folder(i, owner),
             Item::PlayX => self.launch(false, owner),
             Item::PlayS => self.launch(true, owner),
@@ -500,7 +546,7 @@ impl App {
                     hints: page_keys(vec![(vec!["A", "Enter"], "Fetch".into(), Act::Activate)]),
                 }
             }
-            Item::FrameRate | Item::Resolution | Item::StreamBudget | Item::WarmUp => {
+            Item::FrameRate | Item::Resolution | Item::DisplayMode | Item::Monitor | Item::Priority | Item::DsTriggers | Item::DsLightbar | Item::StreamBudget | Item::WarmUp | Item::MfgUnlocker => {
                 let (key, list) = self.choices(item);
                 let now = self.ini.get(key);
                 let at = list.iter().position(|c| c.eq_ignore_ascii_case(&now)).unwrap_or(0);
@@ -509,10 +555,25 @@ impl App {
                 if item == Item::StreamBudget && now != "default" {
                     value = format!("{now} MB");
                 }
+                if item == Item::Monitor && now != "main" {
+                    value = match monitors().into_iter().find(|m| m.0.to_string() == now) {
+                        Some((n, w, h)) => format!("Display {n} ({w}x{h})"),
+                        None => format!("Display {now} (not connected)"),
+                    };
+                }
+                if item == Item::Priority && now == "above" {
+                    value = "Above normal".into();
+                }
                 let label = match item {
                     Item::FrameRate => "Frame rate",
                     Item::Resolution => "Resolution",
+                    Item::DisplayMode => "Display mode",
+                    Item::Monitor => "Display",
+                    Item::Priority => "Process priority",
+                    Item::DsTriggers => "Adaptive triggers",
+                    Item::DsLightbar => "Light bar",
                     Item::WarmUp => "Pipeline warm-up",
+                    Item::MfgUnlocker => "MFG Unlocker",
                     _ => "Stream budget",
                 };
                 RowView {
@@ -1077,7 +1138,7 @@ fn screenshot(path: &Path, page: Option<&str>) -> Result<(), String> {
         app.page = PAGES
             .iter()
             .position(|(name, _)| name.eq_ignore_ascii_case(p))
-            .ok_or_else(|| format!("no page {p}: game, picture, folders or play"))?;
+            .ok_or_else(|| format!("no page {p}: game, picture, folders, controller or play"))?;
     }
     let (menu, keys, _) = app.view();
     let (w, h) = (BASE_W as u32, BASE_H as u32);
@@ -1092,7 +1153,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(at) = args.iter().position(|a| a == "--screenshot") {
         let Some(file) = args.get(at + 1) else {
-            eprintln!("--screenshot <file.png> [--page game|picture|folders|play]");
+            eprintln!("--screenshot <file.png> [--page game|picture|folders|controller|play]");
             std::process::exit(2);
         };
         let page = args.iter().position(|a| a == "--page").and_then(|i| args.get(i + 1)).map(String::as_str);

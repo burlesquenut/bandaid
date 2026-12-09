@@ -15,6 +15,13 @@ mod tables;
 
 use std::sync::OnceLock;
 
+/// `LARP_AUDIO_FIXES` (on unless `0`): larpcity's XMA fixes (the end-of-packet marker in the frame scan, a carry
+/// checked before the reset); `0` puts back what was before, for an A/B.
+fn audio_fixes() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("LARP_AUDIO_FIXES").is_ok_and(|v| v.trim() == "0"))
+}
+
 use tables::*;
 
 pub const PACKET_BYTES: usize = 2048;
@@ -318,9 +325,10 @@ fn next_frame(data: &[u8], start: usize, end: usize, seam: usize) -> Option<usiz
         let mut cursor = Cursor { data, pos: at, seam };
         let bits = cursor.bits(LENGTH_BITS)? as usize;
         // The same rule as `read_frame`: a length that does not cover its own
-        // field is not a frame. A zero length would never move `at`, so a
+        // field is not a frame, and 0x7fff is the end-of-packet marker (larpcity
+        // 4869b47, LARP_AUDIO_FIXES). A zero length would never move `at`, so a
         // damaged packet would loop here for good.
-        if bits <= LENGTH_BITS as usize {
+        if bits <= LENGTH_BITS as usize || (bits == 0x7fff && audio_fixes()) {
             return None;
         }
         at += bits;
@@ -973,6 +981,16 @@ impl Decoder {
     /// ([`Decoder::carry`]); one of other channels is not taken.
     pub fn resume(&mut self, carry: &Carry) -> bool {
         if carry.samples.len() != FRAME_SAMPLES / 2 * self.channels {
+            return false;
+        }
+        // larpcity 247b813 (LARP_AUDIO_FIXES): a carry with a bad block length is refused before the reset, so
+        // the decoder keeps its own state instead of losing it.
+        if audio_fixes()
+            && (0..self.channels).any(|c| {
+                let len = usize::from(carry.block_len[c]);
+                !(MIN_SUBFRAME..=FRAME_SAMPLES).contains(&len) || !len.is_power_of_two()
+            })
+        {
             return false;
         }
         self.reset();

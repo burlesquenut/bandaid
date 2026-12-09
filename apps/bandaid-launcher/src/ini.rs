@@ -5,11 +5,17 @@
 use std::path::{Path, PathBuf};
 
 /// The keys launch.ps1 takes, with its defaults for a key left out.
-pub const KEYS: [(&str, &str); 8] = [
+pub const KEYS: [(&str, &str); 14] = [
     ("frame_rate", "60"),
     ("resolution", "default"),
+    ("display_mode", "window"),
+    ("monitor", "main"),
+    ("priority", "normal"),
+    ("ds_triggers", "auto"),
+    ("ds_lightbar", "default"),
     ("stream_budget", "default"),
     ("warm_up", "used"),
+    ("mfg_unlocker", "off"),
     ("cache_dir", "default"),
     ("data_dir", "default"),
     ("dlss_dir", "none"),
@@ -35,6 +41,16 @@ frame_rate = 60
 ; A size wider than 16:9 (2560x1080, 3440x1440) runs natively ultrawide.
 resolution = default
 
+; How the game's window starts: window (a window with a frame) or borderless (a borderless
+; window over its whole monitor, fullscreen without exclusive mode). Alt+Enter in the game
+; switches between the two at any time.
+display_mode = window
+
+; Which display the game's window opens on: main, or a display's number as Windows numbers
+; them (Settings > System > Display: 2, 3). With default resolution the game takes that
+; display's size; with display_mode = borderless it covers that display.
+monitor = main
+
 ; The game's budget for streamed textures and geometry in MB: default, or a number lower than
 ; the game's own (6236 as a Series X, 3977 as a Series S), as 2000. For a card whose memory
 ; fills (the VRAM row of the panel, F9). The game drops texture detail to fit; too low and
@@ -45,6 +61,23 @@ stream_budget = default
 ; a quick start, others are made the first time they are drawn, which can stutter once) or all
 ; (every pipeline the game is known to make, about 100,000: a longer first start, no compiling in play).
 warm_up = used
+
+; MFG Unlocker (a third party's winmm.dll, github.com/dashdogy/MFG-Unlocker; not shipped):
+; on loads it, from bin\\winmm.dll, bin\\mfg\\winmm.dll or mfg\\winmm.dll, for DLSS frame generation on
+; RTX 20 and 30 cards (then chosen in F10). off: not loaded.
+mfg_unlocker = off
+
+; The priority Windows gives the game's process: normal, above or high. Higher can steady frame
+; times when other programs are busy.
+priority = normal
+
+; A DualSense's adaptive triggers (weapons, the R2 notch when driving, trigger rumble): auto (on
+; whenever a DualSense is connected), on or off.
+ds_triggers = auto
+
+; The light bar of a DualSense or DualShock 4: default (magenta on a DualSense, as the
+; PlayStation version), red, amber, white, magenta, or off (left as the pad has it).
+ds_lightbar = default
 
 ; Where the translated shaders and compiled pipelines are kept, and the game's saves and
 ; settings: default is larp's own folders (%LOCALAPPDATA%\\larp\\cache and \\data), so what larp
@@ -219,6 +252,20 @@ pub fn check(key: &str, value: &str) -> Option<String> {
             Some(format!("frame_rate is 30, 40 or 60, not {value}"))
         }
         "warm_up" if !["used", "all"].contains(&v.as_str()) => Some(format!("warm_up is used or all, not {value}")),
+        "monitor" if v != "main" && !digits(&v, 1, 2) => Some(format!("monitor is main or a display's number (as 2), not {value}")),
+        "priority" if !["normal", "above", "high"].contains(&v.as_str()) => {
+            Some(format!("priority is normal, above or high, not {value}"))
+        }
+        "ds_triggers" if !["auto", "on", "off"].contains(&v.as_str()) => {
+            Some(format!("ds_triggers is auto, on or off, not {value}"))
+        }
+        "ds_lightbar" if !["default", "red", "amber", "white", "magenta", "off"].contains(&v.as_str()) => {
+            Some(format!("ds_lightbar is default, red, amber, white, magenta or off, not {value}"))
+        }
+        "display_mode" if !["window", "borderless"].contains(&v.as_str()) => {
+            Some(format!("display_mode is window or borderless, not {value}"))
+        }
+        "mfg_unlocker" if !["off", "on"].contains(&v.as_str()) => Some(format!("mfg_unlocker is off or on, not {value}")),
         "stream_budget" if v != "default" && !digits(&v, 1, 7) => {
             Some(format!("stream_budget is default or a number of MB (as 2000), not {value}"))
         }

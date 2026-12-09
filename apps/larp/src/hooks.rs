@@ -64,6 +64,26 @@ unsafe extern "C" fn audio_output_mode(regs: *mut larp_loader::callhook::Regs) {
 /// (`larp_game::hooks::AudioMixUnlock`), if it is a build we have them for. Without the first, once the title's
 /// setup of the playback device has failed the audio thread waits for the lock forever and the title breaks when
 /// an effect command buffer is full. Call before the title runs.
+/// larpcity fd0e1aa (#3179; `LARP_SPATIAL_FALLBACK=0` leaves it out): the title's spatial audio setup
+/// (`larp_game::hooks::SpatialAudioInit`) is wrapped. On a device where it works it runs untouched; where it
+/// fails (a virtual default device such as SteelSeries GG Sonar, or one that refuses spatial audio) the
+/// failing call is said and the setup is tried again in stereo, then on the other real outputs, so the title
+/// is not silent. Call before the title runs.
+pub fn spatial_audio_init(blake3_hex: &str, base: usize) {
+    if std::env::var("LARP_SPATIAL_FALLBACK").is_ok_and(|v| v.trim() == "0") {
+        return;
+    }
+    let Some(spec) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.spatial_audio_init.as_ref()) else {
+        tracing::debug!("hook: none for this build (spatial audio fallback)");
+        return;
+    };
+    // SAFETY: `spec` is for this image (its hash), mapped at `base`, and no title thread runs yet.
+    match unsafe { larp_hle::spatial_fallback::install(base, spec) } {
+        Ok(()) => tracing::debug!("hook: spatial audio setup at title+{:#x} wrapped for the endpoint fallback", spec.init.rva),
+        Err(e) => tracing::warn!("hook: spatial audio setup at title+{:#x} not wrapped: {e}", spec.init.rva),
+    }
+}
+
 pub fn audio_mix_unlock(blake3_hex: &str, base: usize) {
     if !std::env::var("LARP_AUDIO_MIX_UNLOCK").is_ok_and(|v| v.trim() == "1") {
         return;

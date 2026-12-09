@@ -1176,6 +1176,24 @@ pub struct AudioMixUnlock {
     pub no_output: Function,
 }
 
+/// The title's spatial audio endpoint initializer (`title+0x1E7_F580` on
+/// 1.0.2.1), called from `aud_engine_init_devices_q` (`title+0x43A_EA20`)
+/// with the selected `IMMDevice*`: `Activate(ISpatialAudioClient)`, the
+/// format enumerator, its count, `IsAudioObjectFormatSupported`,
+/// `ActivateSpatialAudioStream`. A virtual default device (SteelSeries GG
+/// Sonar) or one that refuses spatial audio fails there and the title runs
+/// silent; `larp_hle::spatial_fallback` (larpcity fd0e1aa, #3179) retries in
+/// stereo or on another real output. When `*force_stereo`
+/// (`title+0x9AE_A534`, a byte) is non-zero, the initializer picks stereo.
+#[derive(Debug, Clone, Copy)]
+pub struct SpatialAudioInit {
+    /// `aud_spatial_init_q(this, device, headphones, device_changed, config) -> u32`
+    /// (`rcx`, `rdx`, `r8d`, `r9d`, `[rsp+0x28]`; 1 on success, 0 on failure).
+    pub init: Function,
+    /// Offset in the image of the title's `u8` force-stereo flag.
+    pub force_stereo_rva: usize,
+}
+
 impl AudioMixUnlock {
     /// The `je rel32` that goes to [`Self::tail`] in place of
     /// [`Self::bytes`]; `None` if the distance does not fit.
@@ -1296,6 +1314,7 @@ pub struct Hooks {
     pub rain_height_range: Option<RainHeightRange>,
     pub speech: Option<Speech>,
     pub audio_mix_unlock: Option<AudioMixUnlock>,
+    pub spatial_audio_init: Option<SpatialAudioInit>,
     pub first_person: Option<FirstPerson>,
     pub weather: Option<Weather>,
     pub output_budget_check: Option<OutputBudgetCheck>,
@@ -2002,6 +2021,15 @@ const HOOKS: &[Hooks] = &[Hooks {
         prepare_with_dsp: Function { rva: 0x2A9_C100, entry: &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53], rip_relative: &[] },
     }),
     // ktaylor9200 (larp-homie 1822959).
+    spatial_audio_init: Some(SpatialAudioInit {
+        // push rbp; push r15; push r14; push r13; push r12; push rsi; push rdi; push rbx.
+        init: Function {
+            rva: 0x1E7_F580,
+            entry: &[0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53],
+            rip_relative: &[],
+        },
+        force_stereo_rva: 0x9AE_A534,
+    }),
     audio_mix_unlock: Some(AudioMixUnlock {
         // je title+0x526_7CFB (the epilogue and ret that skip the unlock).
         rva: 0x526_7747,

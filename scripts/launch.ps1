@@ -29,7 +29,7 @@ if (-not (Test-Path $title -PathType Leaf)) { throw "no game at ${title}: run co
 
 # options.ini: `key = value` lines, `;` starts a comment. A key left out keeps the value below.
 $ini = Join-Path $here 'options.ini'
-$opt = @{ frame_rate = '60'; stream_budget = 'default'; warm_up = 'used'; resolution = 'default'; cache_dir = 'default'; data_dir = 'default'; dlss_dir = 'none'; fsr_dir = 'none' }
+$opt = @{ frame_rate = '60'; stream_budget = 'default'; warm_up = 'used'; mfg_unlocker = 'off'; resolution = 'default'; display_mode = 'window'; monitor = 'main'; priority = 'normal'; ds_triggers = 'auto'; ds_lightbar = 'default'; cache_dir = 'default'; data_dir = 'default'; dlss_dir = 'none'; fsr_dir = 'none' }
 if (Test-Path $ini) {
     foreach ($line in Get-Content $ini) {
         $t = ($line -replace '[;#].*$', '').Trim()
@@ -45,6 +45,24 @@ if ($opt['frame_rate'] -notin '30', '40', '60') {
 }
 if ($opt['stream_budget'] -notmatch '^(default|[1-9][0-9]{0,6})$') {
     throw "${ini}: stream_budget is default or a number of MB (as 2000), not $($opt['stream_budget'])"
+}
+if ($opt['monitor'] -notmatch '^(main|[1-9][0-9]?)$') {
+    throw "${ini}: monitor is main or a display's number (as 2), not $($opt['monitor'])"
+}
+if ($opt['priority'] -notin 'normal', 'above', 'high') {
+    throw "${ini}: priority is normal, above or high, not $($opt['priority'])"
+}
+if ($opt['ds_triggers'] -notin 'auto', 'on', 'off') {
+    throw "${ini}: ds_triggers is auto, on or off, not $($opt['ds_triggers'])"
+}
+if ($opt['ds_lightbar'] -notin 'default', 'red', 'amber', 'white', 'magenta', 'off') {
+    throw "${ini}: ds_lightbar is default, red, amber, white, magenta or off, not $($opt['ds_lightbar'])"
+}
+if ($opt['display_mode'] -notin 'window', 'borderless') {
+    throw "${ini}: display_mode is window or borderless, not $($opt['display_mode'])"
+}
+if ($opt['mfg_unlocker'] -notin 'off', 'on') {
+    throw "${ini}: mfg_unlocker is off or on, not $($opt['mfg_unlocker'])"
 }
 if ($opt['warm_up'] -notin 'used', 'all') {
     throw "${ini}: warm_up is used or all, not $($opt['warm_up'])"
@@ -77,6 +95,15 @@ foreach ($k in 'cache_dir', 'data_dir', 'dlss_dir', 'fsr_dir') {
 $env:LARP_FRAME_RATE = $opt['frame_rate']
 # warm_up = all: every listed pipeline made at the start (LARP_WARM=all), not only those earlier runs drew with.
 if ($opt['warm_up'] -eq 'all') { $env:LARP_WARM = 'all' }
+# mfg_unlocker = on: the MFG Unlocker's winmm.dll is loaded before the graphics device (LARP_MFG_UNLOCKER=1).
+if ($opt['mfg_unlocker'] -eq 'on') { $env:LARP_MFG_UNLOCKER = '1' }
+# display_mode = borderless: the window starts borderless over its monitor (LARP_DISPLAY_MODE); Alt+Enter switches.
+if ($opt['display_mode'] -eq 'borderless') { $env:LARP_DISPLAY_MODE = 'borderless' }
+# monitor = a number: the window opens on that display (LARP_MONITOR).
+if ($opt['monitor'] -ne 'main') { $env:LARP_MONITOR = $opt['monitor'] }
+# ds_triggers on/off and ds_lightbar fix what the DualSense gets (LARP_DS_TRIGGERS, LARP_DS_LIGHTBAR); auto/default leave it.
+if ($opt['ds_triggers'] -eq 'on') { $env:LARP_DS_TRIGGERS = '1' } elseif ($opt['ds_triggers'] -eq 'off') { $env:LARP_DS_TRIGGERS = '0' }
+if ($opt['ds_lightbar'] -ne 'default') { $env:LARP_DS_LIGHTBAR = $opt['ds_lightbar'] }
 if ($opt['resolution'] -ne 'default') { $env:LARP_RESOLUTION = $opt['resolution'] }
 if ($opt['cache_dir'] -ne 'default') { $env:LARP_CACHE_DIR = $opt['cache_dir'] }
 if ($opt['data_dir'] -ne 'default') { $env:LARP_DATA_DIR = $opt['data_dir'] }
@@ -101,6 +128,11 @@ Write-Host "log:  $log"
 $p = Start-Process -FilePath $exe -ArgumentList $args_ -NoNewWindow -PassThru `
     -RedirectStandardOutput $log -RedirectStandardError "$log.err"
 $null = $p.Handle
+# priority: the game's process priority class (options.ini; normal leaves Windows' own).
+if ($opt['priority'] -ne 'normal') {
+    try { $p.PriorityClass = $(if ($opt['priority'] -eq 'high') { 'High' } else { 'AboveNormal' }) }
+    catch { Write-Host "priority: not set ($($_.Exception.Message))" }
+}
 $p.WaitForExit()
 Get-Content "$log.err" | Add-Content $log
 Remove-Item -LiteralPath "$log.err"

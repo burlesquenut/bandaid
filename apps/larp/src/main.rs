@@ -9,6 +9,7 @@ mod copyback;
 mod heap_events;
 mod hooks;
 mod inspect;
+mod mfg;
 mod mips;
 mod pieces;
 mod run;
@@ -307,7 +308,13 @@ fn main() -> Result<()> {
             stream_budget,
             card_budget,
             title_args,
-        } => run::run(&exe, unimplemented, strict, execute, console, stream_budget, card_budget, &title_args),
+        } => {
+            if execute {
+                // Before the D3D12 device, NGX and Streamline are made in `run`.
+                mfg::load();
+            }
+            run::run(&exe, unimplemented, strict, execute, console, stream_budget, card_budget, &title_args)
+        }
         Command::Config => show_config(),
         Command::Nvprofile => std::process::exit(larp_hle::nvprofile::command()),
     }

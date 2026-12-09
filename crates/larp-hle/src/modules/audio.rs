@@ -355,13 +355,26 @@ fn heap_unmap(apu: u32) -> Option<*mut u8> {
         .then(|| (host + (apu - start) as usize) as *mut u8)
 }
 
+/// `LARP_AUDIO_FIXES` (on unless `0`): larpcity's small audio fixes (an empty Opus drain answered with no
+/// frames instead of an error, XMA's end-of-packet marker, a carry checked before the decoder is reset, a heap
+/// range that wraps, a decoder thread that did not start). `0` puts back what was before, for an A/B.
+pub(crate) fn audio_fixes() -> bool {
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| !std::env::var("LARP_AUDIO_FIXES").is_ok_and(|v| v.trim() == "0"));
+    *ON
+}
+
+/// Whether `len` bytes from `offset` fit in a block of `size` (larpcity 0d9d55f: `offset + len` can wrap).
+fn heap_range_fits(size: usize, offset: usize, len: usize) -> bool {
+    if audio_fixes() { offset.checked_add(len).is_some_and(|end| end <= size) } else { offset.wrapping_add(len) <= size }
+}
+
 /// `len` bytes of title memory at a device address, if one heap block holds
 /// them all.
 fn heap_bytes<'a>(apu: u32, len: usize) -> Option<&'a mut [u8]> {
     let heap = lock(&HEAP);
     let (&start, &host) = heap.by_apu.range(..=apu).next_back()?;
     let offset = (apu - start) as usize;
-    (offset + len <= heap.blocks[&host].size)
+    heap_range_fits(heap.blocks[&host].size, offset, len)
         // SAFETY: inside a live heap block, which the title and the audio
         // hardware share like on the console.
         .then(|| unsafe { std::slice::from_raw_parts_mut((host + offset) as *mut u8, len) })
@@ -1821,7 +1834,14 @@ fn wake_decoder() {
                         std::thread::park_timeout(std::time::Duration::from_millis(2));
                     }
                 })
-                .map_or_else(|_| std::thread::current(), |h| h.thread().clone())
+                // larpcity c31480f: a thread that did not start is said; XMA voices stay silent without it.
+                .map_or_else(
+                    |error| {
+                        tracing::error!(%error, "XMA decoder thread did not start: XMA voices stay silent");
+                        std::thread::current()
+                    },
+                    |h| h.thread().clone(),
+                )
         })
         .unpark();
 }

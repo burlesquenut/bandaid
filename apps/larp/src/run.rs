@@ -122,6 +122,9 @@ pub fn run(
         println!("not executing (pass --execute to start the title)");
         return Ok(());
     }
+    // LARP_LOW4G_CUSHION=1: address space below 4 GiB kept for the title's 32-bit heap before the host
+    // device is made (AMD's driver can take it all first).
+    larp_hle::modules::xmem::reserve_low4g_cushion();
     // Which processors title threads run on, before anything starts one.
     larp_hle::modules::gameinput::install_dualsense_triggers();
     larp_hle::modules::placement::start();
@@ -153,6 +156,7 @@ pub fn run(
     bvh_builder(&image, &hash)?;
     crate::hooks::constant_uploads(&hash, image.base());
     crate::hooks::audio_mix_unlock(&hash, image.base());
+    crate::hooks::spatial_audio_init(&hash, image.base());
     crate::hooks::first_person(&hash, image.base());
     crate::hooks::output_budget_check(&hash, image.base());
     crate::hooks::capacities(&hash, image.base());

@@ -150,17 +150,26 @@ fn parse(s: &Setting, value: &str) -> Option<Pick> {
 /// The environment's value for `s`, if a variable fixes it.
 /// Whether an output of `w` x `h` is wider than 16:9 (21:9, 32:9): one made
 /// the title's own display mode (`apps/larp` `ultrawide_output`).
-/// The main display's size in pixels, as its current mode has it.
+/// The main display's size in pixels (or `LARP_MONITOR`'s), as its current mode has it.
 fn desktop_size() -> Option<(u32, u32)> {
     use windows_sys::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
-    // SAFETY: a zeroed DEVMODEW with its size set, filled by the call; a null
-    // device is the main display.
-    unsafe {
-        let mut m: DEVMODEW = std::mem::zeroed();
-        m.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
-        (EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &mut m) != 0 && m.dmPelsWidth > 0 && m.dmPelsHeight > 0)
-            .then_some((m.dmPelsWidth, m.dmPelsHeight))
-    }
+    // `LARP_MONITOR` (options.ini `monitor`): the display the window opens on, by its Windows number.
+    let device: Option<Vec<u16>> = std::env::var("LARP_MONITOR")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|n| *n > 0)
+        .map(|n| format!(r"\\.\DISPLAY{n}").encode_utf16().chain([0]).collect());
+    let size = |name: *const u16| {
+        // SAFETY: a zeroed DEVMODEW with its size set, filled by the call; a
+        // null device is the main display.
+        unsafe {
+            let mut m: DEVMODEW = std::mem::zeroed();
+            m.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+            (EnumDisplaySettingsW(name, ENUM_CURRENT_SETTINGS, &mut m) != 0 && m.dmPelsWidth > 0 && m.dmPelsHeight > 0)
+                .then_some((m.dmPelsWidth, m.dmPelsHeight))
+        }
+    };
+    device.as_ref().and_then(|d| size(d.as_ptr())).or_else(|| size(std::ptr::null()))
 }
 
 /// The index of `def`'s choice for a display of `display`: its own size where

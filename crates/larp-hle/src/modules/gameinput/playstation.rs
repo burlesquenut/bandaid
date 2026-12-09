@@ -109,11 +109,13 @@ pub(super) mod title_presets {
 /// `LARP_DS_TRIGGERS=1`: forward the title's DualSense effects & trigger rumble.
 /// `LARP_DS_TRIGGERS=2`: fixed strong feedback test on both triggers.
 /// `LARP_DS_TRIGGERS=3`: the title's PlayStation preset demo (left = brake curve, right = rifle break).
-/// `LARP_DS_TRIGGERS=0` (or `off`): never. Unset: on when a DualSense is connected at the start (owner 2026-12-07:
-/// "flip the switches on if the user is using a ps controller").
+/// `LARP_DS_TRIGGERS=0` (or `off`): never. Unset: the hook is placed whenever PlayStation pads are read
+/// (`LARP_DUALSENSE` not 0), and the effects reach a DualSense whenever one is connected, at the start or later
+/// (owner 2026-12-07: "flip the switches on if the user is using a ps controller"; larp-dilih #239: a pad plugged in
+/// or woken over Bluetooth after the start got none).
 pub(super) fn enabled() -> bool {
     static ENABLED: std::sync::LazyLock<bool> =
-        std::sync::LazyLock::new(|| triggers_on(std::env::var("LARP_DS_TRIGGERS").ok().as_deref(), dualsense_at_start()));
+        std::sync::LazyLock::new(|| triggers_on(std::env::var("LARP_DS_TRIGGERS").ok().as_deref(), mode() != Mode::Off));
     *ENABLED
 }
 
@@ -124,27 +126,6 @@ fn triggers_on(given: Option<&str>, dualsense: bool) -> bool {
         Some(_) => false,
         None => dualsense,
     }
-}
-
-/// A DualSense (or DualSense Edge) among the HID devices when first asked, read from the device paths without
-/// opening one (as [`present`]); none with `LARP_DUALSENSE=0`. A pad plugged in later does not turn the
-/// automatic triggers and lightbar on (set `LARP_DS_TRIGGERS=1` / `LARP_DS_LIGHTBAR` for that).
-#[cfg(windows)]
-fn dualsense_at_start() -> bool {
-    static AT: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        let found = mode() != Mode::Off
-            && hid_paths().iter().any(|path| in_path(&String::from_utf16_lossy(path)) == Some(Sony::DualSense));
-        if found {
-            tracing::info!("DualSense connected: adaptive triggers and the lightbar on (LARP_DS_TRIGGERS=0 / LARP_DS_LIGHTBAR=off to turn off)");
-        }
-        found
-    });
-    *AT
-}
-
-#[cfg(not(windows))]
-fn dualsense_at_start() -> bool {
-    false
 }
 
 fn trigger_mode_override() -> Option<&'static str> {
@@ -159,11 +140,9 @@ fn trigger_mode_override() -> Option<&'static str> {
 }
 
 /// DualSense lightbar via `LARP_DS_LIGHTBAR` (`#RRGGBB`, `RRGGBB`, `red`, `amber`, `magenta`, `white`; `off` or `0`:
-/// left as the pad has it). Unset: the title's PlayStation magenta when a DualSense is connected at the start.
-pub(super) fn configured_lightbar() -> Option<[u8; 3]> {
-    static LIGHTBAR: std::sync::LazyLock<Option<[u8; 3]>> =
-        std::sync::LazyLock::new(|| lightbar_for(std::env::var("LARP_DS_LIGHTBAR").ok().as_deref(), dualsense_at_start()));
-    *LIGHTBAR
+/// left as the pad has it). Unset: the title's PlayStation magenta on a DualSense, whenever it connects.
+pub(super) fn configured_lightbar(dualsense: bool) -> Option<[u8; 3]> {
+    lightbar_for(std::env::var("LARP_DS_LIGHTBAR").ok().as_deref(), dualsense)
 }
 
 /// [`configured_lightbar`]'s rule: a value given decides; none follows the DualSense.
@@ -453,8 +432,9 @@ const APPLY_SLOT_RVA: usize = 0x65f1cf0;
 const IMAGE_MAX: usize = 0xb06c200;
 
 /// Points the title's pad apply at [`apply_hook`], which forwards the effects
-/// it builds and then runs the original. Only with `LARP_DS_TRIGGERS=1`,
-/// and only when the slot still holds the expected function.
+/// it builds and then runs the original. Whenever [`enabled`] (a DualSense
+/// connected later gets the effects too), and only when the slot still holds
+/// the expected function.
 #[cfg(windows)]
 pub(super) fn install_hook() {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -503,7 +483,7 @@ pub(super) fn install_hook() {
         )
     };
     ORIGINAL.store(original, std::sync::atomic::Ordering::Release);
-    tracing::info!("adaptive triggers: forwarding the title's DualSense effects");
+    tracing::info!("adaptive triggers: the title's DualSense effects forwarded to any DualSense, connected at the start or later");
 }
 
 #[cfg(windows)]
@@ -1223,7 +1203,16 @@ mod host {
         // motors are still) and the ones the title wants.
         let (mut sent, mut wanted) = ((0, 0), (0, 0));
         let mut sent_triggers = Triggers::default();
-        let lightbar = configured_lightbar();
+        let dualsense = kind == Sony::DualSense && !dongle;
+        let lightbar = configured_lightbar(dualsense);
+        if dualsense {
+            tracing::info!(
+                bluetooth,
+                triggers = super::enabled(),
+                lightbar = lightbar.is_some(),
+                "DualSense connected: adaptive triggers and the light bar (LARP_DS_TRIGGERS=0 / LARP_DS_LIGHTBAR=off to turn off)"
+            );
+        }
         let mut sent_lightbar = false;
         let mut write_failed = false;
         let why = 'pad: loop {

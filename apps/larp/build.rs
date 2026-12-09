@@ -15,6 +15,7 @@
 //! default, stated); validation on, which also writes the container's hash
 //! (native D3D12 refuses a container without one outside developer mode);
 //! `-Qstrip_reflect` drops the reflection part, which no runtime reads.
+//! `191ecaed66eea3b1.compute` is also built `-Od` into `nvidia-od/`, for RTX 50 cards on drivers 616 to 620.
 //!
 //! The script runs again when anything under `shaders/` changes, and when
 //! the output folder does: a compiled file taken out of it (to see a fault
@@ -88,10 +89,10 @@ fn dxc() -> PathBuf {
 
 /// One file compiled; written beside the output and renamed, so a reader
 /// never sees half a file, and on failure the old output stays.
-fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str) -> Result<(), String> {
+fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str, opt: &str) -> Result<(), String> {
     let part = to.with_extension("dxil.part");
     let run = Command::new(dxc)
-        .args(["-nologo", "-T", profile, "-E", "main", "-HV", "2021", "-O3", "-Qstrip_reflect"])
+        .args(["-nologo", "-T", profile, "-E", "main", "-HV", "2021", opt, "-Qstrip_reflect"])
         .arg(from)
         .arg("-Fo")
         .arg(&part)
@@ -159,12 +160,21 @@ fn replacements() {
             }
             continue;
         }
-        let to = out.join(format!("{name}.dxil"));
-        if modified(&to).is_some_and(|made| Some(made) >= from && Some(made) >= include) {
-            continue;
+        // The tiled cascade shadow program is also built -Od, into nvidia-od\: NVIDIA's compiler runs out of
+        // memory on the -O3 build on RTX 50 cards with drivers 616 to 620 (larp-gpu `shader_replace`).
+        let mut builds = vec![(out.join(format!("{name}.dxil")), "-O3")];
+        if name == "191ecaed66eea3b1.compute" {
+            let od = out.join("nvidia-od");
+            std::fs::create_dir_all(&od).unwrap_or_else(|e| panic!("{}: {e}", od.display()));
+            builds.push((od.join(format!("{name}.dxil")), "-Od"));
         }
-        if let Err(e) = compile(compiler.get_or_insert_with(dxc), path, &to, profile) {
-            failed.push(e);
+        for (to, opt) in builds {
+            if modified(&to).is_some_and(|made| Some(made) >= from && Some(made) >= include) {
+                continue;
+            }
+            if let Err(e) = compile(compiler.get_or_insert_with(dxc), path, &to, profile, opt) {
+                failed.push(e);
+            }
         }
     }
     assert!(failed.is_empty(), "replacement shaders:\n{}", failed.join("\n"));

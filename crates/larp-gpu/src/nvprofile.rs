@@ -469,12 +469,18 @@ pub(crate) fn apply() {
     match ensure() {
         Outcome::NotHere(why) => tracing::debug!(why, "NVIDIA driver profile: nothing set, no NVAPI driver settings here"),
         Outcome::Set(now) => {
-            tracing::info!(%setting, value = format_args!("{now:#010x}"), "NVIDIA driver profile: the shader heap setting is set");
+            tracing::info!(
+                %setting,
+                value = format_args!("{now:#010x}"),
+                heap_mib = now >> 20,
+                "NVIDIA driver profile: the shader heap setting is set (the driver's own is 512 MiB, a known cause of                  0x887A0005 device removal)"
+            );
         }
         Outcome::Written(Done { added, before, now, .. }) => tracing::info!(
             %setting,
             before = format_args!("{before:#010x}"),
             now = format_args!("{now:#010x}"),
+            heap_mib = now >> 20,
             program_added_to_profile = added.then_some(PROFILE),
             "NVIDIA driver profile: the shader heap setting was written for this program; the driver may have read \
              the profile before this, the next start has it for certain"

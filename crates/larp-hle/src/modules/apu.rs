@@ -679,6 +679,13 @@ fn process(decoder: &mut Dec, options: u32, command: &Process, result: &mut ApuR
     result.input = input;
     result.input_length = input_length;
     result.output = output;
+    // larpcity 01fc661 (LARP_AUDIO_FIXES): a drain or flush with no input is answered with no frames, not an
+    // error (the phone call's voice stream ended on the error).
+    if input_length == 0 && !output.is_null() && super::audio::audio_fixes() {
+        result.frames = 0;
+        result.output_length = 0;
+        return;
+    }
     if input.is_null() || output.is_null() || input_length == 0 {
         result.error = E_INVALIDARG;
         return;

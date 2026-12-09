@@ -25,6 +25,8 @@ clap.workspace = true
 walkdir.workspace = true
 larp-tracy.workspace = true
 tracing.workspace = true
+# MFG Unlocker loading (`mfg.rs`).
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
 # bandaid: mimalloc as the process's Rust allocator, only with `--features mimalloc` (a measuring
 # build); the normal build keeps the system heap.
 mimalloc = { version = "0.1", optional = true, default-features = false }

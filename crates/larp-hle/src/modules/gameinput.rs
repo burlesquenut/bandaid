@@ -52,7 +52,8 @@ pub fn playstation_pad_present() -> bool {
     playstation::present()
 }
 
-/// Installs the DualSense adaptive-trigger hook when `LARP_DS_TRIGGERS=1` is set.
+/// Places the DualSense adaptive-trigger hook (unless `LARP_DS_TRIGGERS=0` or `LARP_DUALSENSE=0`); a DualSense
+/// connected at the start or later gets the title's effects.
 pub fn install_dualsense_triggers() {
     playstation::install_hook();
 }

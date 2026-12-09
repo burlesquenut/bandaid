@@ -14124,6 +14124,14 @@ impl Host {
                 tracing::warn!(error = %e, "window: DXGI still handles Alt+Enter (its full-screen state shows nothing)");
             }
             SHOWN_IN.store(hwnd.0 as usize, Ordering::Release);
+            // `LARP_DISPLAY_MODE=borderless` (options.ini `display_mode`): the window starts as a borderless
+            // window over its monitor, as Alt+Enter makes it; Alt+Enter switches back (larp-dilih's
+            // `window_mode`; no exclusive full screen, which shows nothing with this swap chain).
+            if start_borderless() {
+                // Alt held (bit 29); posted, so the window's own thread switches it.
+                let _ = PostMessageW(Some(hwnd), WM_SYSKEYDOWN, WPARAM(0x0D), LPARAM(1 << 29));
+                tracing::info!("window: borderless at the start (LARP_DISPLAY_MODE; Alt+Enter switches back)");
+            }
             let copy = self.new_list()?;
             copy.close();
             tracing::info!(
@@ -14916,6 +14924,14 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
     true
 }
 
+/// Whether `LARP_DISPLAY_MODE` asks for a borderless window at the start
+/// (`fullscreen` and `exclusive` are taken as borderless: exclusive full
+/// screen shows nothing with this flip-model swap chain).
+fn start_borderless() -> bool {
+    let mode = std::env::var("LARP_DISPLAY_MODE").unwrap_or_default().trim().to_ascii_lowercase();
+    matches!(mode.as_str(), "borderless" | "borderless-fullscreen" | "borderless_fullscreen" | "fullscreen" | "exclusive")
+}
+
 /// How a window was before [`switch_borderless`] made it cover its monitor.
 struct Windowed {
     hwnd: usize,
@@ -15003,6 +15019,44 @@ fn fit_window(client: (u32, u32), frame: (i32, i32), work: (i32, i32)) -> (u32, 
     (((w * scale).floor() as u32).max(1), ((h * scale).floor() as u32).max(1))
 }
 
+/// The display `LARP_MONITOR` names by its Windows number (2 is `\\.\DISPLAY2`, as Settings > Display numbers
+/// them), if it is connected; `main`, unset or one not connected is none (the main display).
+fn chosen_monitor() -> Option<windows::Win32::Graphics::Gdi::MONITORINFO> {
+    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW};
+    let wanted = std::env::var("LARP_MONITOR").ok()?.trim().parse::<u32>().ok().filter(|n| *n > 0)?;
+    unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> windows::core::BOOL {
+        // SAFETY: `data` is the Vec below, alive for the enumeration.
+        let found = unsafe { &mut *(data.0 as *mut Vec<MONITORINFOEXW>) };
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        // SAFETY: a MONITORINFOEXW with its size set.
+        if unsafe { GetMonitorInfoW(m, (&raw mut info).cast()) }.as_bool() {
+            found.push(info);
+        }
+        true.into()
+    }
+    let mut found: Vec<MONITORINFOEXW> = Vec::new();
+    // SAFETY: the callback only writes into `found`.
+    let _ = unsafe { EnumDisplayMonitors(None, None, Some(each), LPARAM(&raw mut found as isize)) };
+    let name = |i: &MONITORINFOEXW| {
+        let n = i.szDevice.iter().position(|c| *c == 0).unwrap_or(i.szDevice.len());
+        String::from_utf16_lossy(&i.szDevice[..n])
+    };
+    let hit = found.iter().find(|i| name(i).eq_ignore_ascii_case(&format!(r"\\.\DISPLAY{wanted}")));
+    match hit {
+        Some(i) => {
+            let r = i.monitorInfo.rcMonitor;
+            tracing::info!(monitor = wanted, width = r.right - r.left, height = r.bottom - r.top, "window: on the display LARP_MONITOR names");
+            Some(i.monitorInfo)
+        }
+        None => {
+            let names = found.iter().map(name).collect::<Vec<_>>().join(", ");
+            tracing::warn!(monitor = wanted, connected = names, "window: LARP_MONITOR names no connected display; the main one is used");
+            None
+        }
+    }
+}
+
 fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint};
@@ -15029,8 +15083,18 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
         // A window larger than the monitor's work area (a 4K picture on a 1440p
         // screen) is made smaller, its picture's shape kept; the swap chain
         // stretches its buffers over the window.
+        // `LARP_MONITOR` (options.ini `monitor`): the window opens on that display, centred in its work area, so a
+        // borderless start covers it too; else the main display, where Windows places it.
+        let chosen = chosen_monitor();
         let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if GetMonitorInfoW(MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY), &mut monitor).as_bool() {
+        let known = match chosen {
+            Some(m) => {
+                monitor = m;
+                true
+            }
+            None => GetMonitorInfoW(MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY), &mut monitor).as_bool(),
+        };
+        if known {
             let w = monitor.rcWork;
             let frame = ((rect.right - rect.left) - width as i32, (rect.bottom - rect.top) - height as i32);
             let (cw, ch) = fit_window((width, height), frame, (w.right - w.left, w.bottom - w.top));
@@ -15040,13 +15104,21 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
                 AdjustWindowRect(&mut rect, WS_OVERLAPPEDWINDOW, false)?;
             }
         }
+        let place = match chosen {
+            Some(_) => {
+                let w = monitor.rcWork;
+                let centred = |lo: i32, hi: i32, size: i32| lo.max(lo + (hi - lo - size) / 2);
+                (centred(w.left, w.right, rect.right - rect.left), centred(w.top, w.bottom, rect.bottom - rect.top))
+            }
+            None => (CW_USEDEFAULT, CW_USEDEFAULT),
+        };
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
             w!("larp"),
             WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
+            place.0,
+            place.1,
             rect.right - rect.left,
             rect.bottom - rect.top,
             None,

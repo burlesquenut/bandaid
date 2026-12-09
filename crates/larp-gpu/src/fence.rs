@@ -3,7 +3,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ffi::c_void;
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::object::{self, E_NOTIMPL, FENCE, HRESULT, Iid, Object, S_OK, Table, This, guid};
@@ -30,6 +30,9 @@ struct Fence {
     flags: u32,
     /// Events to set once the value reaches theirs (handles as integers).
     waiters: Mutex<Vec<(u64, usize)>>,
+    /// Woken at each [`set`]: a blocking wait (`SetEventOnCompletion` with
+    /// no event) sleeps on it under `waiters`, so no signal is lost.
+    changed: Condvar,
 }
 
 fn fence<'a>(this: This) -> &'a Fence {
@@ -50,6 +53,7 @@ pub(crate) extern "system" fn create(
         value: AtomicU64::new(initial),
         flags,
         waiters: Mutex::new(Vec::new()),
+        changed: Condvar::new(),
     });
     object::hand_out(FENCE, fence, iid, &FENCE_IIDS, out)
 }
@@ -101,19 +105,46 @@ extern "system" fn set_event_on_completion(this: This, value: u64, event: *mut c
             if fence.value.load(Ordering::Acquire) >= value {
                 return S_OK;
             }
+            waiters = fence.waiters.lock().unwrap_or_else(|e| e.into_inner());
+        }
+        // `LARP_FENCE_BLOCKING_WAIT=1` (off by default): without it, refused at once as before (a run with the
+        // wait played slower).
+        if !blocking_wait() {
+            drop(waiters);
             tracing::warn!(value, "fence: a blocking wait (no event) is not implemented; refused");
             return E_NOTIMPL;
         }
-        // shortcut: a null event means "block until reached"; nothing can
-        // reach it while no GPU work runs, so fail instead of hanging.
-        tracing::warn!(value, "fence: a blocking wait (no event) is not implemented; refused");
-        return E_NOTIMPL;
+        // A null event: block until the value is reached (larpcity 1a28577;
+        // it was refused). [`set`] wakes the wait under `waiters`, so no
+        // signal is lost. Bounded: a value nothing will reach (the title's
+        // own signal from this very thread) is refused after the wait, as
+        // before, instead of hanging the thread.
+        let (waiters, timeout) = fence
+            .changed
+            .wait_timeout_while(waiters, BLOCKING_WAIT_MOST, |_| fence.value.load(Ordering::Acquire) < value)
+            .unwrap_or_else(|e| e.into_inner());
+        drop(waiters);
+        if timeout.timed_out() {
+            tracing::warn!(value, reached = fence.value.load(Ordering::Acquire), "fence: a blocking wait (no event) was not reached in 5 s; refused");
+            return E_NOTIMPL;
+        }
+        tracing::debug!(value, "fence: a blocking wait (no event) reached");
+        return S_OK;
     }
     waiters.push((value, event as usize));
     #[cfg(feature = "diagnostics")]
     crate::copystat::fence_asked(event as usize);
     S_OK
 }
+/// `LARP_FENCE_BLOCKING_WAIT=1`: a blocking wait (no event) waits for its value (up to [`BLOCKING_WAIT_MOST`]).
+fn blocking_wait() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_FENCE_BLOCKING_WAIT").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// How long a blocking wait ([`set_event_on_completion`] with no event) waits.
+const BLOCKING_WAIT_MOST: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Moves the fence to `value` and sets the events that waited for it.
 pub(crate) fn set(this: This, value: u64) {
     let fence = fence(this);
@@ -131,6 +162,8 @@ pub(crate) fn set(this: This, value: u64) {
         }
         !reached
     });
+    // Blocking waits, if any (a Condvar with no sleeper is a cheap check).
+    fence.changed.notify_all();
 }
 pub(crate) extern "system" fn signal(this: This, value: u64) -> HRESULT {
     set(this, value);
