@@ -52,9 +52,43 @@ thread of their own (`LARP_MOUSE_THREAD=1`) for an even look. Shift sprints,
 Ctrl crouches. A `controls.ini` next to the program (or `LARP_CONTROLS_INI`)
 changes the bindings. Change `LARP_CONTROLS` to `pad` in `scripts\launch.ps1` to use a controller only.
 
+`controls.ini` lines are `action = keys | how` (two keys or more an action, `none`
+for none); the file may be UTF-8, UTF-16 or a code page. Besides the bindings
+(all are listed in `crates/larp-hle/src/modules/gameinput/binds.rs`), these
+lines and switches (a line of the file wins over its switch):
+
+| Line | Switch | Default | What it does |
+|---|---|---|---|
+| `profile = classic` | | the owner's keymap | larpcity's Classic PC layout: Space jumps, B melees (X), Shift runs, Ctrl crouches (B), F / E enter, G walks (the horn at the wheel), H headlights, Q radio at the wheel, I J K L look, the numpad and W A S D fly; the file's own lines still win |
+| `keyboard_driving` | `LARP_KEYBOARD_DRIVING` | `1` | at the wheel W / S are gas / brake (RT / LT) and Shift / Ctrl lean; a passenger's W / S move the stick. `car_mode` (CapsLock) still switches them by hand |
+| `vehicle_auto_center` | `LARP_VEHICLE_AUTO_CENTER` | `auto` | the vehicle camera's auto-centre against the mouse: `auto`, `off`, `on` (the launcher's `vehicle_camera` row) |
+| `headlights` | | `L` | X at the wheel only (was D-pad Right) |
+| `vehicle_horn`, `radio_wheel` | | none | L3, D-pad Left at the wheel only; there the key presses nothing else |
+| `walk` | `LARP_WALK_KEY` | none | held on foot: the left stick shortened to `walk_scale` |
+| `walk_scale` | `LARP_WALK_SCALE` | `0.4` | 0.1 to 0.95 |
+| `flight_throttle_up`, `flight_throttle_down`, `flight_yaw_left`, `flight_yaw_right`, `flight_pitch_down`, `flight_pitch_up`, `flight_roll_left`, `flight_roll_right`, `flight_fire`, `flight_gear` | | none (`classic`: W / Num+, S / Num-, A / Num7, D / Num9, Num8 / I, Num5 / K, Num4 / J, Num6 / L, Space / Num0, G) | an aircraft's pilot seat only (RT, LT, X, B, the left stick, RB, L3); there their keys press nothing else, a claimed mouse button no trigger. Without any, W / S are the throttle there |
+| `flight_mouse` | `LARP_FLIGHT_MOUSE` | `0` | with flight keys, the mouse flies (pitch and roll) in the pilot's seat instead of turning the camera |
+| `ads_sensitivity` | `LARP_ADS_SENS` | `1.0` | the mouse's sensitivity times this while a weapon is aimed on foot (0.1 to 2), the 1:1 look and `mouse_mode = stick` alike |
+| `lmb_melee` | `LARP_LMB_MELEE` | `0` | on foot and unarmed, the left button also melees (X) |
+
+While captured the cursor is held at the window's centre; F10 lets it go and the
+first mouse move after the menu shuts takes it back. What closed the F10 menu is
+kept from the game until let go (at most 2 s), no longer everything held.
+An input script (`LARP_INPUT_SCRIPT`) may start with a byte order mark.
+
 PlayStation pads (DualShock 4, DualSense, USB or Bluetooth) are found on their
 own; `LARP_DUALSENSE=0` turns that off. A DualSense gets the title's
 adaptive-trigger effects (`LARP_DS_TRIGGERS=0` turns them off).
+
+The game's button prompts are redrawn at the start (`prompts` in `options.ini`,
+`LARP_PROMPTS`; also in the launcher): `keys` shows each button as a key cap of
+the key `controls.ini` (or `bindings.ini`) binds to it, `playstation` as a
+PlayStation pad's symbols, `xbox` leaves the game's own. `auto`, the default,
+shows key caps with the keyboard and mouse (`LARP_CONTROLS=mnk`) or no pad,
+PlayStation symbols with a DualSense or DualShock 4, else the Xbox buttons.
+The prompts are read once: a rebinding shows at the next start. They need the
+game build larp's prompts know (`build  Xbox Series master` at the top of
+`logs\play.log`); another keeps the game's own.
 
 ## Optional features (off; add a line to the switches in `scripts\launch.ps1` to turn one on)
 
@@ -306,14 +340,8 @@ Also on by default, each with a way to turn it off:
 
 - `LARP_AUDIO_HELPER=fast`, `LARP_WARM=used` (`warm_up = all` in options.ini, or the launcher's Pipeline
   warm-up row, makes every known pipeline at the start instead), `LARP_BACKBUFFER_BUDGET=fit`,
-  `LARP_MEMORY_SAVER=1`, `LARP_DRIVER_CACHE_TRIM=1`.
+  `LARP_DRIVER_CACHE_TRIM=1`.
 - Dynamic weather and season fixes (from larp-dilih, by sov87): `LARP_WEATHER_FIX=0` turns them off.
-- Kept-texture cap, a 24th of the card's memory target within 128 MiB to 1 GiB (from larp-dilih):
-  `LARP_KEPT_AUTO_CAP=0` turns it off, `LARP_KEPT_MAX_MB` sets a cap of your own.
-- NVIDIA shader heap (from larp-dilih, against 0x887A0005 device-removed crashes): `bandaid.exe nvprofile`
-  puts a 2048 MiB heap (1024 MiB under 12 GB) into the driver's profile "larp" for bandaid.exe.
-  `configure.cmd` and the first launch run it (`scripts\nvprofile.ps1`; one administrator prompt).
-  `LARP_NVPROFILE=0` skips it; deleting the profile undoes it.
 - GPU breadcrumbs for one start after a device-removed crash (from larp-dilih), so a repeat names the
   command that failed: `LARP_D3D12_DRED=0` keeps them off, `LARP_D3D12_DRED=1` always on.
 
@@ -345,6 +373,18 @@ Also on by default, each with a way to turn it off:
   gamingwithhomie's.
 - **FrancescoGelosoEterea's fork** (marquezini, GPL-3.0): the DualShock 4 and
   DualSense reading and rumble.
+- **[larpcity/larp](https://github.com/larpcity/larp)** (v1.3.0, GPL-3.0-or-later):
+  the key-cap and PlayStation button prompts (`LARP_PROMPTS`: `larp-game`'s
+  `prompts`, the UI movie reader `larp-formats`' `gfx`, `larp-core`'s `pad`,
+  the loader's pointer slots and the hook's offsets for the master build);
+  and its keyboard and mouse work: keyboard driving (66269a7), the in-vehicle,
+  walk, aim-sensitivity and unarmed-melee keys (ab2b8f9), the pilot seat's
+  flight keys and mouse (83cf82f, 4cca837, 43620b3), headlights on X (5d6dee0),
+  the Classic PC profile (b2891e7), the cursor held at the centre (b4a934f),
+  raw input moved to the capturing window (0aa3fc8), the F10 close swallow
+  (2cf1ff7), a `controls.ini` that is not UTF-8 (db2e75e), and the seat and
+  weapon reads behind them.
+- **larpcity/larp's DualSense work** (Mert Bak and contributors, after lobomfz/VIctory-xmem#273; GPL-3.0-or-later): PS5 adaptive triggers and strength, the R2 vehicle notch, the PS5 rumble curve, the title's light bar (also on a DualShock 4), USB haptics, the touchpad and the release on connect, disconnect and exit.
 - **jaxe** (GPL-3.0): the in-place copy method (`LARP_INPLACE`).
 - **[Opus](https://opus-codec.org/)** by Xiph.Org and its contributors
   (BSD-3-Clause): libopus 1.5.2, in `third-party/opus-1.5.2`.

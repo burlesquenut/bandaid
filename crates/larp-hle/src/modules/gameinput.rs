@@ -32,10 +32,15 @@ use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleExport, HleModule};
 
 mod binds;
+#[cfg(windows)]
+mod haptics;
 pub(crate) mod menumouse;
 pub(crate) mod mnk;
 mod mouse;
 mod playstation;
+mod ps5_trigger;
+#[cfg(any(windows, test))]
+mod touchpad;
 pub(crate) use mnk::aim_settings;
 pub(crate) use mouse::{direct_aim, setting};
 
@@ -52,10 +57,150 @@ pub fn playstation_pad_present() -> bool {
     playstation::present()
 }
 
-/// Places the DualSense adaptive-trigger hook (unless `LARP_DS_TRIGGERS=0` or `LARP_DUALSENSE=0`); a DualSense
-/// connected at the start or later gets the title's effects.
+pub use mouse::ControlsMode;
+
+/// What `LARP_CONTROLS` asks for: the keyboard and mouse (`mnk`), a pad
+/// alone (`pad`), or whichever presses something (`auto`).
+pub fn controls_mode() -> ControlsMode {
+    mouse::controls_mode()
+}
+
+/// The keys the keyboard and mouse bind to each pad control, first choice
+/// first, for the key-cap button prompts (`LARP_PROMPTS=keys`): from
+/// `bindings.ini` when it is in charge (`LARP_MNK_BINDINGS`), else from
+/// `controls.ini` or its defaults. Empty with `LARP_CONTROLS=pad`.
+pub fn bound_keys() -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
+    if controls_mode() == ControlsMode::Pad {
+        Vec::new()
+    } else if mnk::enabled() {
+        mnk::prompt_keys()
+    } else {
+        mouse::prompt_keys()
+    }
+}
+
+/// Whether an XInput (Xbox) pad is connected in any of the four slots.
+pub fn xinput_pad_present() -> bool {
+    use windows_sys::Win32::UI::Input::XboxController::{XINPUT_STATE, XInputGetState};
+    (0..4u32).any(|slot| {
+        let mut state: XINPUT_STATE = unsafe { std::mem::zeroed() };
+        // SAFETY: room for the state.
+        unsafe { XInputGetState(slot, &mut state) == 0 }
+    })
+}
+
+/// Places the DualSense adaptive-trigger, R2 vehicle notch, PS5 rumble curve,
+/// dynamic light bar and USB haptics hooks (unless `LARP_DS_TRIGGERS=0` or
+/// `LARP_DUALSENSE=0`; haptics also unless `LARP_DS_HAPTICS=0`), in standby
+/// until a PlayStation pad is connected, at the start or later; and a console
+/// control handler so Ctrl+C or closing the console releases the triggers
+/// (larpcity 076ed5d, bb3ce1d).
 pub fn install_dualsense_triggers() {
     playstation::install_hook();
+    #[cfg(windows)]
+    {
+        haptics::install();
+        install_console_ctrl_handler();
+    }
+}
+
+/// Overrides `LARP_DS_LIGHTBAR` live, with the same values (`None`,
+/// `default` or `dynamic`: the title's light bar effects). larpcity sets it
+/// from its F10 menu (32fbe23); bandaid's menu has no row for it.
+pub fn set_dualsense_lightbar(spec: Option<&str>) {
+    playstation::set_live_lightbar(spec);
+}
+
+/// USB haptics on (`1`), off (`0`) or `auto` live, while the mixer hook is
+/// placed; `false` when it is not (it needs a restart then). larpcity 32fbe23.
+pub fn set_dualsense_haptics(mode: &str) -> bool {
+    #[cfg(windows)]
+    {
+        haptics::set_live_mode(mode)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = mode;
+        false
+    }
+}
+
+/// Whether the USB haptics mixer hook is placed (so it can be switched live).
+pub fn dualsense_haptics_live() -> bool {
+    #[cfg(windows)]
+    {
+        haptics::is_hooked()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// The USB haptics gain in dB, live (`LARP_HAPTICS_GAIN_DB` at the start).
+pub fn set_dualsense_haptics_gain_db(db: f32) {
+    #[cfg(windows)]
+    haptics::set_gain_db(db);
+    #[cfg(not(windows))]
+    let _ = db;
+}
+
+/// The adaptive-trigger strength live (`strong`, `medium`, `weak`, `off`;
+/// `LARP_DS_TRIGGER_STRENGTH` at the start). larpcity 018661f.
+pub fn set_dualsense_trigger_intensity(spec: &str) {
+    playstation::set_live_trigger_intensity(spec);
+}
+
+/// Stops rumble and releases the DualSense adaptive triggers on every open
+/// PlayStation pad (#875); `true` when there was one to release.
+pub fn stop_playstation_rumble() -> bool {
+    #[cfg(windows)]
+    {
+        playstation::stop_rumble()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Releases the DualSense adaptive triggers (`0x05`), stops the motors of
+/// every connected PlayStation and XInput pad and stops USB haptics. For
+/// every exit path (`lifecycle::end`, `kernel::exit`, a GPU failure, the
+/// console closing); idempotent, and quick with no pad (larpcity bb3ce1d,
+/// b563284).
+pub fn shutdown() {
+    #[cfg(windows)]
+    {
+        haptics::stop();
+        playstation::stop_rumble();
+        host::stop_xinput_rumble();
+    }
+}
+
+#[cfg(windows)]
+fn install_console_ctrl_handler() {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(
+            handler: Option<unsafe extern "system" fn(u32) -> i32>,
+            add: i32,
+        ) -> i32;
+    }
+    unsafe extern "system" fn on_ctrl(ctrl_type: u32) -> i32 {
+        // CTRL_C_EVENT (0), CTRL_BREAK_EVENT (1), CTRL_CLOSE_EVENT (2).
+        if ctrl_type <= 2 {
+            shutdown();
+        }
+        0 // FALSE: on to the default handler once the pads are released.
+    }
+    INSTALLED.call_once(|| {
+        // SAFETY: a handler that lives as long as the process.
+        unsafe {
+            SetConsoleCtrlHandler(Some(on_ctrl), 1);
+        }
+    });
 }
 
 /// The documented errors.
@@ -129,16 +274,6 @@ struct PadState {
     left_y: f32,
     right_x: f32,
     right_y: f32,
-}
-
-impl PadState {
-    /// Whether anything on the pad is pressed or held off its rest.
-    fn pressed(&self) -> bool {
-        self.buttons != 0
-            || [self.left_trigger, self.right_trigger, self.left_x, self.left_y, self.right_x, self.right_y]
-                .iter()
-                .any(|v| v.abs() > 0.25)
-    }
 }
 
 /// A pad of the host's (not the script, not the keyboard) is the device in use: set when one
@@ -256,8 +391,11 @@ fn fallback(keys: &[KeyState]) -> PadState {
             0.0
         }
     };
-    // In a vehicle W / S are gas / brake (Z / C still are).
-    let driving = crate::vehicle::in_vehicle();
+    // At the wheel W / S are gas / brake (Z / C still are) with `keyboard_driving` (on by
+    // default; larpcity 66269a7); where the player sits is read only while one is held.
+    let driving = (on(b'W') != 0.0 || on(b'S') != 0.0)
+        && mouse::keyboard_driving()
+        && matches!(crate::vehicle::seat(), crate::vehicle::Seat::Driver | crate::vehicle::Seat::AircraftPilot);
     PadState {
         buttons: FALLBACK_BUTTONS
             .iter()
@@ -424,8 +562,10 @@ fn menu_input(pad: PadState, keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
             held |= action;
         }
     }
-    let anything = !keys.is_empty() || pad.pressed();
-    let taken = menu::input(held, anything);
+    // What closed the menu is swallowed until it is let go, at most 2 s; a stick's drift or
+    // another key held does not hold the title's input (larpcity 2cf1ff7).
+    let raw_vks: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
+    let taken = menu::input(held, pad.buttons, &raw_vks);
     mnk::MENU_OPEN.store(taken, Ordering::Relaxed);
     if taken { (PadState::default(), Vec::new()) } else { (pad, keys) }
 }
@@ -504,7 +644,7 @@ impl Device {
             supported_input: kind(index),
             // Low and high frequency.
             rumble_motors: if index == PAD {
-                if playstation::enabled() { 0xF } else { 0x3 }
+                if playstation::hooks_enabled() { 0xF } else { 0x3 }
             } else {
                 0
             },
@@ -1560,11 +1700,12 @@ mod host {
                 });
             });
             if slot == 0 {
-                self.ps_cache = if super::playstation::mode() == super::playstation::Mode::Off {
-                    Vec::new()
+                // The same buffer every poll (larpcity ba76d6f).
+                if super::playstation::mode() == super::playstation::Mode::Off {
+                    self.ps_cache.clear();
                 } else {
-                    super::playstation::pads()
-                };
+                    super::playstation::pads_into(&mut self.ps_cache);
+                }
             }
             if CONNECTED[slot].load(Ordering::Relaxed) {
                 let mut state = XINPUT_STATE::default();
@@ -1618,6 +1759,21 @@ mod host {
                 unsafe { XInputSetState(slot as u32, &speeds) };
                 stats::set_state(asked.elapsed());
             })
+        }
+    }
+
+    /// Stops the motors of every XInput pad connected when last asked, on
+    /// exit (larpcity bb3ce1d); idempotent, nothing to do with none.
+    pub(super) fn stop_xinput_rumble() {
+        let zero = XINPUT_VIBRATION {
+            wLeftMotorSpeed: 0,
+            wRightMotorSpeed: 0,
+        };
+        for (slot, connected) in CONNECTED.iter().enumerate() {
+            if connected.load(Ordering::Acquire) {
+                // SAFETY: a valid vibration; an empty slot just fails.
+                unsafe { XInputSetState(slot as u32, &zero) };
+            }
         }
     }
 

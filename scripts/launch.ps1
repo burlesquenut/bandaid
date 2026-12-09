@@ -56,6 +56,7 @@ $extra = [ordered]@{
     mouse_sensitivity = @{ default = 'default'; values = @('0.1', '0.25', '0.5', '0.75', 'default', '1.25', '1.5', '2', '3'); sets = @{ '0.1' = @('LARP_MOUSE_SENS', '0.1'); '0.25' = @('LARP_MOUSE_SENS', '0.25'); '0.5' = @('LARP_MOUSE_SENS', '0.5'); '0.75' = @('LARP_MOUSE_SENS', '0.75'); '1.25' = @('LARP_MOUSE_SENS', '1.25'); '1.5' = @('LARP_MOUSE_SENS', '1.5'); '2' = @('LARP_MOUSE_SENS', '2'); '3' = @('LARP_MOUSE_SENS', '3') } }
     mouse_invert = @{ default = 'off'; values = @('off', 'on'); sets = @{ 'on' = @('LARP_MOUSE_INVERT_Y', '1') } }
     vehicle_camera = @{ default = 'auto'; values = @('auto', 'off', 'on'); sets = @{ 'off' = @('LARP_VEHICLE_AUTO_CENTER', 'off'); 'on' = @('LARP_VEHICLE_AUTO_CENTER', 'on') } }
+    prompts = @{ default = 'auto'; values = @('auto', 'keys', 'playstation', 'xbox'); sets = @{ 'keys' = @('LARP_PROMPTS', 'keys'); 'playstation' = @('LARP_PROMPTS', 'playstation'); 'xbox' = @('LARP_PROMPTS', 'xbox') } }
     movies = @{ default = 'play'; values = @('play', 'logos', 'all'); sets = @{ 'logos' = @('LARP_SKIP_BINK', '1'); 'all' = @('LARP_SKIP_BINK', 'all') } }
     log_level = @{ default = 'full'; values = @('full', 'warnings'); sets = @{ 'warnings' = @('LARP_LOG', 'warn') } }
 }
@@ -117,7 +118,7 @@ $switches = [ordered]@{
     LARP_COPY_FAST = '1'; LARP_VIEW_LEAKS = '1'; LARP_VIEW_FINISH_GUARD = '1'; LARP_AUDIO_MIX_UNLOCK = '1'
     LARP_APU_AHEAD = '1'; LARP_DSP_AHEAD = '1'; LARP_MADE_YIELD = '1'; LARP_CARD_MARKS = 'lists'
     LARP_MESH_WARM = '1'; LARP_PIPE_SKIP = 'wide'; LARP_COMPILE_ASYNC = '1'; LARP_INPLACE = '1'; LARP_CONTROLS = 'mnk'
-    LARP_MOUSE_THREAD = '1'; LARP_MENU = 'imgui'; LARP_AUDIO_HELPER = 'fast'; LARP_WARM = 'used'; LARP_BACKBUFFER_BUDGET = 'fit'; LARP_MEMORY_SAVER = '1'; LARP_DRIVER_CACHE_TRIM = '1'
+    LARP_MOUSE_THREAD = '1'; LARP_MENU = 'imgui'; LARP_AUDIO_HELPER = 'fast'; LARP_WARM = 'used'; LARP_BACKBUFFER_BUDGET = 'fit'; LARP_DRIVER_CACHE_TRIM = '1'
     LARP_COPY_SLABS = '1'; LARP_ONE_MAKER = '1'; LARP_BUFFER_AHEAD = '1'; LARP_PLANE_COMPOSITE = '1'; LARP_HEAP_COPY_COMPACT = '1'
 }
 foreach ($k in $switches.Keys) { Set-Item "env:$k" $switches[$k] }
@@ -161,8 +162,6 @@ Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' }
 Write-Host "options.ini: $($opt['frame_rate']) frames a second, resolution $($opt['resolution']), stream budget $($opt['stream_budget'])"
 Write-Host "cache: $(if ($env:LARP_CACHE_DIR) { $env:LARP_CACHE_DIR } else { 'larp''s own (%LOCALAPPDATA%\larp\cache)' })"
 Write-Host "log:  $log"
-# NVIDIA's shader heap, once per PC (scripts\nvprofile.ps1; LARP_NVPROFILE=0 skips it).
-& (Join-Path $PSScriptRoot 'nvprofile.ps1') -Exe $exe -Once
 $p = Start-Process -FilePath $exe -ArgumentList $args_ -NoNewWindow -PassThru `
     -RedirectStandardOutput $log -RedirectStandardError "$log.err"
 $null = $p.Handle

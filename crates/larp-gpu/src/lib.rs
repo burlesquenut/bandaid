@@ -21,7 +21,6 @@ pub mod framewaits;
 mod aftermath;
 mod allocators;
 mod noteprobe;
-mod fillprobe;
 mod defer;
 mod tparts;
 mod parwaits;
@@ -62,7 +61,6 @@ pub(crate) mod cullfirst;
 pub mod mips;
 /// `LARP_CVV=1`: card memory the CPU maps through NVAPI where Windows offers no GPU upload heaps (larp-dilih 1.2.3, by feng).
 pub mod nvapi;
-pub mod nvprofile;
 mod bufobj;
 /// The title's freed view slots, held back from its pool while lists in flight can name them.
 pub mod slotfree;

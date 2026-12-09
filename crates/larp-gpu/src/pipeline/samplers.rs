@@ -97,25 +97,6 @@ pub(crate) fn prime(device: &ID3D12Device) {
     let _ = MADE.set(Mutex::new(Made { samplers: TITLE.to_vec(), _roots: roots }));
 }
 
-/// larpcity 70807aa: part of the name of every blob with static samplers ([`places`]), so blobs with static
-/// samplers written before it (larp 1.2.2 to 1.2.6-rc.1, and bandaid before this) are not read: they can hold
-/// another run's sampler places (wrong sampling, no error). Their pipelines are compiled again once; the root
-/// signatures stay byte for byte the same, so the driver's own shader cache still serves them.
-const GENERATION: u32 = 1;
-
-/// [`GENERATION`] unless `LARP_SAMPLER_GENERATION=0` (the names of before, and the blobs written then, again).
-fn generation() -> Option<u32> {
-    static ON: OnceLock<bool> = OnceLock::new();
-    ON.get_or_init(|| {
-        let on = !std::env::var("LARP_SAMPLER_GENERATION").is_ok_and(|v| v.trim() == "0");
-        if !on {
-            tracing::info!("static samplers: blob names without the generation (LARP_SAMPLER_GENERATION=0)");
-        }
-        on
-    })
-    .then_some(GENERATION)
-}
-
 /// What the name of a blob takes besides its root signature: the places of
 /// its samplers. Empty without samplers and where the order does not matter.
 /// For a sampler not in [`TITLE`] the place is this run's own, and so is the
@@ -127,9 +108,6 @@ pub(crate) fn places(device: &ID3D12Device, samplers: &[StaticSampler]) -> Vec<u
     };
     let mut made = made.lock().unwrap_or_else(|e| e.into_inner());
     let mut name = b"sampler places".to_vec();
-    if let Some(g) = generation() {
-        name.extend(g.to_le_bytes());
-    }
     for s in samplers {
         let w = words(s);
         let place = made.samplers.iter().position(|m| *m == w).unwrap_or_else(|| {
@@ -249,19 +227,5 @@ mod tests {
         assert_eq!(name.len(), 14 + 4 + 16);
         assert_eq!(name, places(device, &[sampler(&other)]));
         assert!(places(device, &[]).is_empty());
-    }
-}
-
-#[cfg(test)]
-mod generation_tests {
-    /// With the generation after the tag, a blob's name differs from the one written before it.
-    #[test]
-    fn generation_changes_the_name() {
-        let before = [b"sampler places".as_slice(), &3u32.to_le_bytes()].concat();
-        let now = [b"sampler places".as_slice(), &super::GENERATION.to_le_bytes(), &3u32.to_le_bytes()].concat();
-        assert_ne!(before, now);
-        let root = b"root".as_slice();
-        let named = |p: &[u8]| super::super::blobs::name("compute", &[root, p].concat(), &[b"code"], "");
-        assert_ne!(named(&before), named(&now));
     }
 }

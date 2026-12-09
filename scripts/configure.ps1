@@ -29,8 +29,4 @@ $GameDir | Set-Content -Encoding utf8 $file
 Write-Host "game: $GameDir"
 # The D3D12 runtime bandaid.exe needs, beside it (scripts\agility.ps1).
 & (Join-Path $PSScriptRoot 'agility.ps1')
-# NVIDIA's shader heap in the driver's profile for bandaid.exe (scripts\nvprofile.ps1; one administrator prompt).
-$exe = Join-Path $PSScriptRoot 'bandaid.exe'
-if (-not (Test-Path $exe)) { $exe = Join-Path $here 'target\release\bandaid.exe' }
-if (Test-Path $exe) { & (Join-Path $PSScriptRoot 'nvprofile.ps1') -Exe $exe }
 Write-Host 'now start series-x.cmd or series-s.cmd'

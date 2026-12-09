@@ -24,7 +24,8 @@ pub fn run(
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let prepared = larp_loader::prepare(&original)?;
     let hash = prepared.original_hash.to_hex();
-    match larp_game::identify(&hash) {
+    let build = larp_game::identify(&hash);
+    match build {
         Some(build) => println!("build          {} ({hash})", build.label),
         None => println!("build          unknown ({hash})"),
     }
@@ -122,11 +123,57 @@ pub fn run(
         println!("not executing (pass --execute to start the title)");
         return Ok(());
     }
+    // The title's button prompts as keyboard key caps or PlayStation symbols
+    // (`larp_game::prompts`, from larpcity/larp), chosen once at start:
+    //   LARP_PROMPTS=auto (default): key caps with LARP_CONTROLS=mnk or no pad
+    //     connected, PlayStation symbols with a DualSense / DualShock 4,
+    //     else the title's own Xbox prompts
+    //   LARP_PROMPTS=keys|keycaps|keyboard|kb: key caps
+    //   LARP_PROMPTS=playstation|ps|dualsense: PlayStation symbols
+    //   LARP_PROMPTS=xbox: the title's own prompts
+    // Key caps name the keys controls.ini (or bindings.ini) binds, read once.
+    {
+        use larp_game::prompts::Style;
+        let style = match prompts_asked(std::env::var("LARP_PROMPTS").ok().as_deref()) {
+            PromptsAsked::Auto => auto_prompt_style(),
+            PromptsAsked::Xbox => None,
+            PromptsAsked::Forced(style) => Some(style),
+        };
+        if let Some(style) = style {
+            let label = match style {
+                Style::PlayStation => "PlayStation symbols",
+                Style::KeyCaps => "Keyboard key caps",
+            };
+            if style == Style::KeyCaps {
+                let keys = larp_hle::modules::gameinput::bound_keys();
+                if !keys.is_empty() {
+                    larp_game::prompts::use_bound_keys(keys);
+                }
+            }
+            match build {
+                // SAFETY: no title thread runs yet.
+                Some(b) => match unsafe { larp_game::prompts::hook::install(&image, b.key_prompts, style) } {
+                    Ok(()) => println!("prompts        {label}: hook placed"),
+                    Err(refused) => println!("prompts        {label}: {refused}"),
+                },
+                None => println!("prompts        {label}: not for an unknown build, the title's own prompts"),
+            }
+        }
+    }
     // LARP_LOW4G_CUSHION=1: address space below 4 GiB kept for the title's 32-bit heap before the host
     // device is made (AMD's driver can take it all first).
     larp_hle::modules::xmem::reserve_low4g_cushion();
-    // Which processors title threads run on, before anything starts one.
     larp_hle::modules::gameinput::install_dualsense_triggers();
+    // DualSense triggers released and pad rumble stopped if `run` returns or
+    // unwinds after this (larpcity bb3ce1d).
+    struct PadReleaseGuard;
+    impl Drop for PadReleaseGuard {
+        fn drop(&mut self) {
+            larp_hle::modules::gameinput::shutdown();
+        }
+    }
+    let _pad_release = PadReleaseGuard;
+    // Which processors title threads run on, before anything starts one.
     larp_hle::modules::placement::start();
     // The settings file before the hooks that read it.
     larp_hle::settings::load(larp_hle::runtime::title().settings_file());
@@ -455,5 +502,97 @@ impl LoaderLock {
             self.free.notify_one();
         }
         result
+    }
+}
+
+/// What `LARP_PROMPTS` asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PromptsAsked {
+    /// `auto`, and unset, empty or unknown: chosen at start.
+    Auto,
+    /// `xbox`: the title's own prompts.
+    Xbox,
+    /// `playstation` (`ps`, `dualsense`) or `keys` (`keycaps`, `keyboard`, `kb`).
+    Forced(larp_game::prompts::Style),
+}
+
+/// `LARP_PROMPTS`'s word, case and spaces aside; an unknown word is `auto`
+/// (with a warning).
+fn prompts_asked(value: Option<&str>) -> PromptsAsked {
+    use larp_game::prompts::Style;
+    let word = value.unwrap_or_default().trim().to_ascii_lowercase();
+    match word.as_str() {
+        "xbox" => PromptsAsked::Xbox,
+        "playstation" | "ps" | "dualsense" => PromptsAsked::Forced(Style::PlayStation),
+        "keys" | "keycaps" | "keyboard" | "kb" => PromptsAsked::Forced(Style::KeyCaps),
+        "" | "auto" => PromptsAsked::Auto,
+        other => {
+            tracing::warn!("LARP_PROMPTS={other} is not auto, keys, playstation or xbox; auto");
+            PromptsAsked::Auto
+        }
+    }
+}
+
+/// The prompt style `LARP_PROMPTS=auto` picks, once at start.
+fn auto_prompt_style() -> Option<larp_game::prompts::Style> {
+    use larp_hle::modules::gameinput;
+    let mode = gameinput::controls_mode();
+    let style = pick_prompt_style(mode, gameinput::playstation_pad_present, gameinput::xinput_pad_present);
+    tracing::info!(controls = ?mode, style = ?style, "prompts: LARP_PROMPTS=auto picked the button style");
+    style
+}
+
+/// [`auto_prompt_style`]'s choice: key caps with the keyboard and mouse asked
+/// for (`LARP_CONTROLS=mnk`), PlayStation symbols with a PlayStation pad, the
+/// title's own (`None`) with `LARP_CONTROLS=pad` or an Xbox pad, else key caps
+/// (no pad at all). The pads are asked only when needed (an empty XInput slot
+/// is slow to answer).
+fn pick_prompt_style(
+    mode: larp_hle::modules::gameinput::ControlsMode,
+    playstation_pad: impl FnOnce() -> bool,
+    xinput_pad: impl FnOnce() -> bool,
+) -> Option<larp_game::prompts::Style> {
+    use larp_game::prompts::Style;
+    use larp_hle::modules::gameinput::ControlsMode;
+    if mode == ControlsMode::Mnk {
+        Some(Style::KeyCaps)
+    } else if playstation_pad() {
+        Some(Style::PlayStation)
+    } else if mode == ControlsMode::Pad || xinput_pad() {
+        None
+    } else {
+        Some(Style::KeyCaps)
+    }
+}
+
+#[cfg(test)]
+mod prompt_style_tests {
+    use super::{PromptsAsked, pick_prompt_style, prompts_asked};
+    use larp_game::prompts::Style;
+    use larp_hle::modules::gameinput::ControlsMode;
+
+    #[test]
+    fn prompts_variable_maps_each_word_to_its_style() {
+        assert_eq!(prompts_asked(None), PromptsAsked::Auto);
+        assert_eq!(prompts_asked(Some("auto")), PromptsAsked::Auto);
+        assert_eq!(prompts_asked(Some("")), PromptsAsked::Auto);
+        assert_eq!(prompts_asked(Some("key")), PromptsAsked::Auto);
+        assert_eq!(prompts_asked(Some("xbox")), PromptsAsked::Xbox);
+        for v in ["playstation", "ps", "dualsense", " PS "] {
+            assert_eq!(prompts_asked(Some(v)), PromptsAsked::Forced(Style::PlayStation), "{v:?}");
+        }
+        for v in ["keys", "keycaps", "keyboard", "kb", "Keys\r"] {
+            assert_eq!(prompts_asked(Some(v)), PromptsAsked::Forced(Style::KeyCaps), "{v:?}");
+        }
+    }
+
+    #[test]
+    fn auto_follows_the_controls_and_the_pads() {
+        let never = || -> bool { panic!("the pad need not be asked") };
+        assert_eq!(pick_prompt_style(ControlsMode::Mnk, never, never), Some(Style::KeyCaps));
+        assert_eq!(pick_prompt_style(ControlsMode::Auto, || true, never), Some(Style::PlayStation));
+        assert_eq!(pick_prompt_style(ControlsMode::Pad, || false, never), None);
+        assert_eq!(pick_prompt_style(ControlsMode::Auto, || false, || true), None);
+        assert_eq!(pick_prompt_style(ControlsMode::Auto, || false, || false), Some(Style::KeyCaps));
     }
 }

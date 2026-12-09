@@ -1538,9 +1538,38 @@ fn warm_mesh(p: &HostPipeline) {
 fn worker_count() -> usize {
     let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
     // bandaid (`LARP_THREADS_AUTO=1`; larp-dilih 1.1 `cpus.rs`): the same rule over the process's own processors.
-    let workers = if crate::cpus::auto() { crate::cpus::threads(crate::cpus::Pool::Pipelines) } else { (logical * 3 / 4).clamp(2, 24) };
-    tracing::info!(workers, "host pipeline workers: started");
+    let auto = || if crate::cpus::auto() { crate::cpus::threads(crate::cpus::Pool::Pipelines) } else { (logical * 3 / 4).clamp(2, 24) };
+    // `LARP_PRELOAD_THREADS` (or `LARP_PRELOAD_CPU`; larp-dilih 1.2.3 `worker_count`): a count, or low / medium /
+    // high / max of the processors, for more compiles side by side on a cold cache; unset or unread: the rule above.
+    let asked = std::env::var("LARP_PRELOAD_THREADS").or_else(|_| std::env::var("LARP_PRELOAD_CPU")).ok();
+    let workers = preload_threads(asked.as_deref(), logical).unwrap_or_else(auto);
+    tracing::info!(workers, asked = asked.as_deref().unwrap_or(""), "host pipeline workers: started");
     workers
+}
+
+/// The workers `LARP_PRELOAD_THREADS` asks for on a host of `logical` processors, or `None` (unset or unread).
+fn preload_threads(asked: Option<&str>, logical: usize) -> Option<usize> {
+    match asked?.trim().to_ascii_lowercase().as_str() {
+        "low" => Some((logical / 4).max(1)),
+        "medium" | "med" => Some((logical / 2).max(2)),
+        "high" => Some((logical * 3 / 4).clamp(2, 24)),
+        "max" | "full" => Some(logical.clamp(2, 32)),
+        n => n.parse::<usize>().ok().map(|v| v.clamp(1, 32)),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn preload_threads_reads_words_and_counts() {
+    assert_eq!(preload_threads(None, 16), None);
+    assert_eq!(preload_threads(Some("max"), 16), Some(16));
+    assert_eq!(preload_threads(Some(" High "), 16), Some(12));
+    assert_eq!(preload_threads(Some("medium"), 16), Some(8));
+    assert_eq!(preload_threads(Some("low"), 16), Some(4));
+    assert_eq!(preload_threads(Some("20"), 16), Some(20));
+    assert_eq!(preload_threads(Some("99"), 16), Some(32));
+    assert_eq!(preload_threads(Some("junk"), 16), None);
+    assert_eq!(preload_threads(Some("max"), 64), Some(32));
 }
 
 /// Starts the workers ([`worker_count`]) on first use.

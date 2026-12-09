@@ -57,7 +57,7 @@
 //! to a tick, an origin event or a present, so these calls are first made
 //! where the host device is sure to be there. Under Proton NVAPI is not
 //! loaded at all while the mode stays off; on Windows the driver profile
-//! has loaded it before the device (`crate::nvprofile`).
+//! has loaded it before the device.
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -290,7 +290,7 @@ fn give(wanted: u8) {
 pub(crate) type Query = unsafe extern "C" fn(u32) -> *mut c_void;
 
 /// NVAPI (`nvapi64.dll`), loaded and initialised: its export, for this
-/// module's calls and the driver profile's (`crate::nvprofile`). `Err`
+/// module's calls. `Err`
 /// where the library or its driver is not there.
 pub(crate) fn interface() -> Result<Query, String> {
     static QUERY: OnceLock<Result<Query, String>> = OnceLock::new();

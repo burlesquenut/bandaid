@@ -194,7 +194,9 @@ fn what(words: &[&str]) -> Result<What, String> {
 /// The steps of a script, or the first bad line (from 1) and what is wrong.
 fn parse(text: &str) -> Result<Vec<Step>, (usize, String)> {
     let mut steps = Vec::new();
-    for (i, line) in text.lines().enumerate() {
+    // A byte order mark before the first line (PowerShell 5's `-Encoding UTF8`, Notepad's
+    // "UTF-8 with BOM") is skipped (larpcity).
+    for (i, line) in text.trim_start_matches('\u{FEFF}').lines().enumerate() {
         let line = line.split('#').next().unwrap_or_default();
         let words: Vec<&str> = line.split_whitespace().collect();
         let Some((first, rest)) = words.split_first() else {
@@ -390,8 +392,9 @@ pub(super) fn wrap(host: Box<dyn Source>) -> Box<dyn Source> {
         return host;
     };
     let path = std::path::PathBuf::from(path);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
+    // UTF-16 or a code page read too (`binds::decode_text`).
+    let text = match std::fs::read(&path) {
+        Ok(bytes) => super::binds::decode_text(&bytes),
         Err(e) => {
             tracing::warn!(path = %path.display(), %e, "input script: not read, none is played");
             return host;
@@ -422,5 +425,19 @@ pub(super) fn wrap(host: Box<dyn Source>) -> Box<dyn Source> {
             tracing::warn!(path = %path.display(), line, "input script: refused, none is played: {e}");
             host
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// PowerShell 5's `-Encoding UTF8` and Notepad's "UTF-8 with BOM" start the file with a byte
+    /// order mark; the first step is still read, and a bad line still named by its number.
+    #[test]
+    fn a_script_with_a_byte_order_mark_is_read() {
+        let steps = super::parse("\u{FEFF}1s press A\r\n2s press B\r\n").expect("the script is read");
+        assert_eq!(steps.len(), 2);
+        let from_file = super::super::binds::decode_text(b"\xEF\xBB\xBF1s press A\n");
+        assert_eq!(super::parse(&from_file).map(|s| s.len()), Ok(1));
+        assert_eq!(super::parse("\u{FEFF}1s press A\nnope\n").unwrap_err().0, 2);
     }
 }

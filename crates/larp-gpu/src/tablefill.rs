@@ -91,7 +91,6 @@ pub fn filled(table: u64, layout: u64) {
         }
     }
     NOTE.set((table, layout));
-    crate::fillprobe::filled(table, layout);
 }
 
 /// The layout of the calling thread's last fill, if it filled the table at

@@ -4,10 +4,16 @@
 //! * [`policy`]: the runtime half of rule #1, refusing to write
 //!   game-derived data into the source tree.
 //! * [`logging`]: one tracing setup for all binaries.
+//! * [`pad`]: gamepad controls and the keyboard keys that stand in for them
+//!   (the key-cap button prompts).
+//! * [`switch`]: on/off and word-valued environment variables (larpcity
+//!   174ff25).
 
 pub mod config;
 pub mod logging;
+pub mod pad;
 pub mod policy;
+pub mod switch;
 
 pub use config::Config;
 pub use policy::{PolicyError, ensure_outside_repo};

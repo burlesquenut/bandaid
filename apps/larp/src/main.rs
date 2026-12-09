@@ -128,10 +128,6 @@ enum Command {
     /// Show the paths the environment gives (`LARP_GAME_DIR`,
     /// `LARP_CACHE_DIR`, `LARP_DATA_DIR`) and check them.
     Config,
-    /// Put NVIDIA's shader heap setting into this program's driver profile
-    /// (`larp-gpu` `nvprofile.rs`). Exit code 0 set, 1 failed, 2 needs
-    /// administrator rights, 3 nothing to do here.
-    Nvprofile,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -218,7 +214,6 @@ const DEFAULT_SWITCHES: &[(&str, &str)] = &[
     ("LARP_AUDIO_HELPER", "fast"),
     ("LARP_WARM", "used"),
     ("LARP_BACKBUFFER_BUDGET", "fit"),
-    ("LARP_MEMORY_SAVER", "1"),
     ("LARP_DRIVER_CACHE_TRIM", "1"),
 ];
 
@@ -316,7 +311,6 @@ fn main() -> Result<()> {
             run::run(&exe, unimplemented, strict, execute, console, stream_budget, card_budget, &title_args)
         }
         Command::Config => show_config(),
-        Command::Nvprofile => std::process::exit(larp_hle::nvprofile::command()),
     }
 }
 

@@ -816,28 +816,13 @@ pub(crate) fn available_physical_ram() -> Option<u64> {
     ok.then_some(m.ullAvailPhys)
 }
 
-/// `LARP_MEMORY_SAVER=1` (off by default), read once.
-fn memory_saver() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = std::env::var("LARP_MEMORY_SAVER").is_ok_and(|v| matches!(v.trim(), "1" | "on"));
-        if on {
-            tracing::info!("memory saver (LARP_MEMORY_SAVER=1): idle copies in the PC's memory let go after 5 s, not 10");
-        }
-        on
-    })
-}
-
 /// Effective idle timeout (in milliseconds) for system-RAM caches (loose
 /// shadows), scaled down
 /// when free physical RAM is low. Never returns less than 2,000 ms.
 pub(crate) fn ram_idle_ms(avail_phys: Option<u64>) -> u64 {
     const GIB: u64 = 1024 * 1024 * 1024;
-    // bandaid (`LARP_MEMORY_SAVER=1`, off by default; larp-dilih 1.2.3's default, from GIMZZY's larp fork v3.0.0):
-    // idle loose shadows let go after 5 s instead of 10 (3 instead of 5 with under 4 GB free).
-    let saver = memory_saver();
-    let normal_ms: u64 = if saver { 5_000 } else { 10_000 };
-    let moderate_ms: u64 = if saver { 3_000 } else { 5_000 };
+    let normal_ms: u64 = 10_000;
+    let moderate_ms: u64 = 5_000;
     const HIGH_MS: u64 = 2_000;
     let Some(avail) = avail_phys else {
         return normal_ms;
@@ -2055,9 +2040,6 @@ fn create() -> windows::core::Result<Host> {
     // And NVIDIA's Aftermath takes no device made before it was enabled.
     #[cfg(feature = "aftermath")]
     crate::aftermath::enable();
-    // And NVIDIA's driver applies this program's profile to the process,
-    // which has the shader heap setting from here on (larp-dilih).
-    crate::nvprofile::apply();
     // And Skodar (Streamline), where its frame generation was chosen, takes
     // the device and makes the graphics queue's proxy from it.
     crate::skodar::init();
@@ -13717,7 +13699,6 @@ impl Meter {
                 let frames = crate::PAR_FRAMES.swap(0, Ordering::Relaxed) as f64;
                 crate::noteprobe::report(frames);
                 crate::defer::report(frames);
-                crate::fillprobe::report(frames); // `LARP_FILL_PROBE`
                 crate::draw::hostcalls::report(frames);
                 mirror_ahead::report(frames);
                 crate::parwaits::report(frames);

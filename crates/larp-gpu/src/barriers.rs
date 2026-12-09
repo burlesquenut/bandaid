@@ -280,7 +280,7 @@ fn side(layout: u32, access: u32, sync: u32, depth_unordered: bool) -> (u32, u32
     // (ALL names every stage: no other bit goes with it. NONE goes with no
     // access.)
     let with_copy = |sync: u32| if sync & SYNC_ALL != 0 || sync == SYNC_NONE { sync } else { sync | SYNC_COPY };
-    let (layout, access, sync) = match layout {
+    match layout {
         LAYOUT_DISPLAYED => (LAYOUT_COMMON, ACCESS_COMMON, SYNC_ALL),
         LAYOUT_UNORDERED_ACCESS if depth_unordered => {
             if access == ACCESS_NO_ACCESS {
@@ -298,56 +298,6 @@ fn side(layout: u32, access: u32, sync: u32, depth_unordered: bool) -> (u32, u32
             }
         }
         _ => (layout, access, sync),
-    };
-    // larpcity 365b248: the enhanced-barrier rules want NONE only with NO_ACCESS and ALL alone; a title scope
-    // that breaks them (a validation error, device removal on strict drivers) is widened to ALL. Valid
-    // scopes are passed on as before.
-    let sync = if widen_scopes() && (sync & SYNC_ALL != 0 || (sync == SYNC_NONE && access != ACCESS_NO_ACCESS)) {
-        SYNC_ALL
-    } else {
-        sync
-    };
-    (layout, access, sync)
-}
-
-/// `LARP_BARRIER_SYNC_FIX=1` (off by default): larpcity 365b248's widening of invalid barrier scopes to ALL.
-/// Off: the title's scopes are passed on as before (a run with it on played slower).
-fn widen_scopes() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = std::env::var("LARP_BARRIER_SYNC_FIX").is_ok_and(|v| v.trim() == "1");
-        if on {
-            tracing::info!("barriers: invalid scopes widened to ALL (LARP_BARRIER_SYNC_FIX=1)");
-        }
-        on
-    })
-}
-
-#[cfg(test)]
-mod scope_tests {
-    use super::*;
-
-    #[test]
-    fn sync_none_is_kept_only_with_no_access() {
-        // SAFETY: test-only; every test of this module sets the same value.
-        unsafe { std::env::set_var("LARP_BARRIER_SYNC_FIX", "1") };
-        for (layout, access, depth) in [
-            (LAYOUT_SHADER_RESOURCE, ACCESS_SHADER_RESOURCE, false),
-            (LAYOUT_UNORDERED_ACCESS, ACCESS_UNORDERED_ACCESS, true),
-            (LAYOUT_COPY_DEST, ACCESS_COPY_DEST, false),
-            (LAYOUT_RENDER_TARGET, ACCESS_COMMON, false),
-        ] {
-            assert_eq!(side(layout, access, SYNC_NONE, depth).2, SYNC_ALL);
-        }
-        assert_eq!(side(LAYOUT_SHADER_RESOURCE, ACCESS_NO_ACCESS, SYNC_NONE, false).2, SYNC_NONE);
-        assert_eq!(side(LAYOUT_UNDEFINED, ACCESS_NO_ACCESS, SYNC_NONE, false), (LAYOUT_UNDEFINED, ACCESS_NO_ACCESS, SYNC_NONE));
-    }
-
-    #[test]
-    fn sync_all_stands_alone() {
-        // SAFETY: test-only; every test of this module sets the same value.
-        unsafe { std::env::set_var("LARP_BARRIER_SYNC_FIX", "1") };
-        assert_eq!(side(LAYOUT_SHADER_RESOURCE, ACCESS_SHADER_RESOURCE, SYNC_ALL | SYNC_COPY, false).2, SYNC_ALL);
     }
 }
 
@@ -1807,8 +1757,6 @@ mod tests {
 
     #[test]
     fn dedup_keeps_distinct_global_barriers_in_order() {
-        // SAFETY: test-only; every test of this module sets the same value.
-        unsafe { std::env::set_var("LARP_BARRIER_SYNC_FIX", "1") };
         let one = Global { sync: [SYNC_COPY, SYNC_COPY], access: [ACCESS_COPY_DEST, ACCESS_COPY_SOURCE] };
         let other_access = Global { access: [ACCESS_COPY_DEST, ACCESS_COPY_DEST], ..one };
         let other_sync = Global { sync: [SYNC_ALL, SYNC_COPY], ..one };
@@ -1821,8 +1769,6 @@ mod tests {
 
     #[test]
     fn scoped_copy_barriers_env_defaults_off_and_honors_enable_values() {
-        // SAFETY: test-only; every test of this module sets the same value.
-        unsafe { std::env::set_var("LARP_BARRIER_SYNC_FIX", "1") };
         assert!(!parse_scoped_copy_barriers(None));
         assert!(!parse_scoped_copy_barriers(Some("")));
         assert!(!parse_scoped_copy_barriers(Some("0")));
@@ -1838,8 +1784,6 @@ mod tests {
 
     #[test]
     fn scoped_buffer_copy_barriers_exclude_rt_and_ds_while_texture_copy_stays_full() {
-        // SAFETY: test-only; every test of this module sets the same value.
-        unsafe { std::env::set_var("LARP_BARRIER_SYNC_FIX", "1") };
         let forbidden_sync = SYNC_ALL | SYNC_DRAW | SYNC_RENDER_TARGET | SYNC_DEPTH_STENCIL | SYNC_RESOLVE;
         let forbidden_access = ACCESS_RENDER_TARGET
             | ACCESS_DEPTH_STENCIL_WRITE

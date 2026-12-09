@@ -62,6 +62,9 @@ const STALE_US: u64 = 100_000;
 static BASE: AtomicUsize = AtomicUsize::new(0);
 static AFTER: AtomicUsize = AtomicUsize::new(0);
 static SENS_BITS: AtomicU32 = AtomicU32::new(0);
+/// The aiming sensitivity's factor now (`ads_sensitivity`, `gameinput::mouse`): 1.0 but while a
+/// weapon is aimed on foot (larpcity ab2b8f9). 0: 1.0.
+static AIM_SCALE_BITS: AtomicU32 = AtomicU32::new(0);
 static INVERT_Y: AtomicBool = AtomicBool::new(false);
 static CAPTURED: AtomicBool = AtomicBool::new(false);
 static RAW_DX: AtomicI32 = AtomicI32::new(0);
@@ -96,6 +99,11 @@ pub fn installed() -> bool {
 /// `NativeAim` not off and the image (`blake3_hex`) is [`BUILD`]. Call
 /// before the title runs.
 pub fn install_for(blake3_hex: &str, base: usize) {
+    // The seat and weapon reads of the keyboard's driving, flight and aim keys, in any mouse
+    // mode (reads only; `crate::vehicle`).
+    if blake3_hex == BUILD {
+        crate::vehicle::set_base(base);
+    }
     let Some(aim) = crate::modules::gameinput::aim_settings().or_else(crate::modules::gameinput::direct_aim) else {
         return;
     };
@@ -177,7 +185,7 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
     crate::vehicle::note_mouse_motion();
     let _ = std::panic::catch_unwind(|| {
         let base = BASE.load(Ordering::Relaxed);
-        let sens = f32::from_bits(SENS_BITS.load(Ordering::Relaxed));
+        let sens = f32::from_bits(SENS_BITS.load(Ordering::Relaxed)) * aim_scale();
         // SAFETY: `block` is the live `LookInputBlock` the look just filled;
         // the engine clock lies in the image's data.
         unsafe {
@@ -195,6 +203,20 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
             (block as *mut u8).add(0x94).write(1);
         }
     });
+}
+
+/// Sets the factor the look's sensitivity is multiplied by (`ads_sensitivity` while aiming a
+/// weapon, else 1.0; `gameinput::mouse`).
+pub fn set_aim_scale(scale: f32) {
+    let bits = if scale.is_finite() && scale > 0.0 && scale != 1.0 { scale.to_bits() } else { 0 };
+    AIM_SCALE_BITS.store(bits, Ordering::Relaxed);
+}
+
+fn aim_scale() -> f32 {
+    match AIM_SCALE_BITS.load(Ordering::Relaxed) {
+        0 => 1.0,
+        bits => f32::from_bits(bits),
+    }
 }
 
 /// The heading and pitch (radians) `dx`, `dy` mouse counts turn the look: `sens` radians a count,

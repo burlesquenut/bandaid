@@ -2,8 +2,9 @@
 //! d-pad or left stick, A and B and the shoulders, or by the keyboard's
 //! arrows, Enter, Escape, Tab and the page keys (`crate::modules::gameinput`
 //! gives the buttons held at each of its polls). While it is open, and
-//! until everything is let go after it closes, the title is given no pad
-//! or keyboard input. Drawn by `larp_gpu::overlay`.
+//! until what was held as it closed is let go (at most [`SWALLOW_MAX`];
+//! larpcity 2cf1ff7), the title is given no pad or keyboard input. Drawn by
+//! `larp_gpu::overlay`.
 
 use std::time::{Duration, Instant};
 
@@ -33,6 +34,34 @@ const DIRECTIONS: u32 = UP | DOWN | LEFT | RIGHT;
 /// A direction held repeats after this, then this often.
 const REPEAT_AFTER: Duration = Duration::from_millis(350);
 const REPEAT_EVERY: Duration = Duration::from_millis(90);
+/// The longest the input held as the menu closes is kept from the title (larpcity 2cf1ff7,
+/// #1254): long enough for a slow close, short enough that a stuck key cannot lock it out.
+pub(crate) const SWALLOW_MAX: Duration = Duration::from_secs(2);
+
+/// The digital input held as the menu closed (its actions, the pad's buttons, the keys),
+/// kept from the title until each is let go or [`SWALLOW_MAX`] has passed. A stick's drift
+/// or a key pressed after the close does not keep it (larpcity 2cf1ff7).
+#[derive(Clone, Debug)]
+pub(crate) struct Swallow {
+    actions: u32,
+    pad_buttons: u32,
+    vks: Vec<u8>,
+    deadline: Instant,
+}
+
+impl Swallow {
+    pub(crate) fn start(actions: u32, pad_buttons: u32, raw_vks: &[u8], now: Instant) -> Self {
+        Self { actions, pad_buttons, vks: raw_vks.to_vec(), deadline: now + SWALLOW_MAX }
+    }
+
+    fn any_held(&self, held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
+        held & self.actions != 0 || pad_buttons & self.pad_buttons != 0 || self.vks.iter().any(|vk| raw_vks.contains(vk))
+    }
+
+    pub(crate) fn active(&self, held: u32, pad_buttons: u32, raw_vks: &[u8], now: Instant) -> bool {
+        now < self.deadline && self.any_held(held, pad_buttons, raw_vks)
+    }
+}
 
 const COLUMNS: u16 = 76;
 /// Options shown at once; the list scrolls past them.
@@ -58,12 +87,14 @@ pub(super) struct Menu {
     /// While a value is being chosen: its index in the option's picks
     /// (0 the default).
     edit: Option<usize>,
-    /// What was held at the last poll.
+    /// What was held at the last poll: the actions, the pad's buttons, the keys.
     held: u32,
+    last_pad_buttons: u32,
+    last_vks: Vec<u8>,
     /// The direction repeating and when it repeats next.
     repeat: Option<(u32, Instant)>,
-    /// Closed, and the title gets nothing until all is let go.
-    swallow: bool,
+    /// Closed, and the title gets nothing while what closed it is held (bounded).
+    swallow: Option<Swallow>,
     /// A line for the next panel (a refused change).
     note: Option<String>,
 }
@@ -87,15 +118,18 @@ fn pick(index: usize) -> Pick {
 }
 
 /// The menu's share of a poll of the input: `held`, the actions held now,
-/// and whether anything at all is pressed. True if the title is to get no
-/// input from this poll.
-pub fn input(held: u32, anything: bool) -> bool {
+/// `pad_buttons` the pad's buttons held (no stick or trigger) and `raw_vks`
+/// the keys held. True if the title is to get no input from this poll.
+pub fn input(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
     let mut guard = state();
     let Some(s) = guard.as_mut() else {
         return false;
     };
     let pressed = held & !s.menu.held;
     s.menu.held = held;
+    s.menu.last_pad_buttons = pad_buttons;
+    s.menu.last_vks.clear();
+    s.menu.last_vks.extend_from_slice(raw_vks);
     if pressed & FIRST_PERSON != 0
         && let Some(o) = s.opts.iter().position(|o| o.def.target == Target::FirstPerson)
     {
@@ -110,17 +144,13 @@ pub fn input(held: u32, anything: bool) -> bool {
             close(s);
         } else {
             s.menu.open = true;
-            s.menu.swallow = false;
+            s.menu.swallow = None;
             show(s);
         }
         return true;
     }
     if !s.menu.open {
-        if s.menu.swallow && anything {
-            return true;
-        }
-        s.menu.swallow = false;
-        return false;
+        return post_close_step(&mut s.menu.swallow, held, pad_buttons, raw_vks, Instant::now());
     }
     let now = Instant::now();
     let mut act = pressed;
@@ -145,12 +175,28 @@ pub fn input(held: u32, anything: bool) -> bool {
     true
 }
 
+/// After the menu closed: whether the title still gets nothing this poll (what closed it is
+/// still held, within [`SWALLOW_MAX`]); the swallow ends once not.
+fn post_close_step(swallow: &mut Option<Swallow>, held: u32, pad_buttons: u32, raw_vks: &[u8], now: Instant) -> bool {
+    let Some(sw) = swallow.as_ref() else {
+        return false;
+    };
+    if sw.active(held, pad_buttons, raw_vks, now) {
+        return true;
+    }
+    if sw.any_held(held, pad_buttons, raw_vks) {
+        tracing::warn!("settings menu: what closed it was still held after {} ms; the title gets it again", SWALLOW_MAX.as_millis());
+    }
+    *swallow = None;
+    false
+}
+
 fn close(s: &mut State) {
     s.menu.open = false;
     s.menu.edit = None;
     s.menu.repeat = None;
     s.menu.note = None;
-    s.menu.swallow = true;
+    s.menu.swallow = Some(Swallow::start(s.menu.held, s.menu.last_pad_buttons, &s.menu.last_vks, Instant::now()));
     overlay::hide();
     overlay::menu::hide();
 }
@@ -507,4 +553,31 @@ fn show_drawn(s: &State) {
         },
         note,
     });
+}
+
+#[cfg(test)]
+mod swallow_tests {
+    use super::*;
+
+    /// larpcity 2cf1ff7 (#1254): what closed the menu is swallowed until let go, at most
+    /// `SWALLOW_MAX`; other keys and a stick's drift do not hold the title's input.
+    #[test]
+    fn closing_input_is_swallowed_until_let_go_and_no_longer() {
+        let t0 = Instant::now();
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        let mut sw = Some(Swallow::start(TOGGLE, 0, &[0x79], t0));
+        assert!(post_close_step(&mut sw, TOGGLE, 0, &[0x79], ms(50)));
+        // Let go: the title has its input; W held since does not bring the swallow back.
+        assert!(!post_close_step(&mut sw, 0, 0, &[b'W'], ms(80)));
+        assert!(sw.is_none());
+        assert!(!post_close_step(&mut sw, 0, 0, &[0x79], ms(90)));
+        // A key held through the close but not what closed it: not swallowed.
+        let mut sw = Some(Swallow::start(BACK, 0x20, &[0x1B], t0));
+        assert!(!post_close_step(&mut sw, 0, 0, &[b'W'], ms(20)));
+        // A pad's B (bit 0x20 here) held: swallowed; a stuck key: no longer after SWALLOW_MAX.
+        let mut sw = Some(Swallow::start(BACK, 0x20, &[], t0));
+        assert!(post_close_step(&mut sw, BACK, 0x20, &[], ms(20)));
+        assert!(!post_close_step(&mut sw, BACK, 0x20, &[], t0 + SWALLOW_MAX));
+        assert!(sw.is_none());
+    }
 }

@@ -115,35 +115,6 @@ const NCOUNTS: usize = 22;
 static ON: OnceLock<bool> = OnceLock::new();
 static SUMS: [[AtomicU64; 2]; PARTS] = [const { [const { AtomicU64::new(0) }; 2] }; PARTS];
 static COUNTS: [AtomicU64; NCOUNTS] = [const { AtomicU64::new(0) }; NCOUNTS];
-/// bandaid: the parts' ticks by the kind of thread they ran on: a title thread that neither records nor submits
-/// (job pools, main), one that resets lists, one that executes or presents, a thread of the layer's.
-const ROLE_NAMES: [&str; 4] = ["title threads that neither record nor submit", "title threads that reset lists", "the title's thread that executes and presents", "the layer's threads"];
-static ROLE_SUMS: [[[AtomicU64; 2]; PARTS]; 4] = [const { [const { [const { AtomicU64::new(0) }; 2] }; PARTS] }; 4];
-
-thread_local! {
-    /// Whether this thread is one of the layer's (named `larp-...`): 0 not asked, 1 no, 2 yes.
-    static OURS: Cell<u8> = const { Cell::new(0) };
-}
-
-fn role_now() -> usize {
-    let ours = match OURS.get() {
-        0 => {
-            let ours = std::thread::current().name().is_some_and(|n| n.starts_with("larp"));
-            OURS.set(if ours { 2 } else { 1 });
-            ours
-        }
-        v => v == 2,
-    };
-    if ours {
-        3
-    } else {
-        match crate::parwaits::thread_role() {
-            r if r & 2 != 0 => 2,
-            r if r & 1 != 0 => 1,
-            _ => 0,
-        }
-    }
-}
 /// The longest deferred list's whole translation since the last line (ticks), and its parts.
 static LONGEST: [AtomicU64; PARTS] = [const { AtomicU64::new(0) }; PARTS];
 static LONGEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -416,13 +387,6 @@ pub(crate) fn flush(list_done: bool) {
             s[1].fetch_add(l[1], Relaxed);
         }
     }
-    let by_role = &ROLE_SUMS[role_now()];
-    for (s, l) in by_role.iter().zip(local.iter()) {
-        if l[1] != 0 {
-            s[0].fetch_add(l[0], Relaxed);
-            s[1].fetch_add(l[1], Relaxed);
-        }
-    }
     let counts = LOCAL_COUNTS.with(|c| std::mem::replace(&mut *c.borrow_mut(), [0; NCOUNTS]));
     for (s, c) in COUNTS.iter().zip(counts) {
         if c != 0 {
@@ -496,13 +460,4 @@ pub(crate) fn line(frames: f64) {
         c[PSO_VARIANT_TICKS] as f64 / per_us / 1000.0 / frames,
         longest.join(", ")
     );
-    for (role, sums) in ROLE_NAMES.iter().zip(&ROLE_SUMS) {
-        let parts: Vec<String> = (0..PARTS)
-            .filter_map(|i| {
-                let (t, n) = (sums[i][0].swap(0, Relaxed), sums[i][1].swap(0, Relaxed));
-                (n != 0).then(|| format!("{} {:.2} ms ({:.0} calls)", NAMES[i], t as f64 / per_us / 1000.0 / frames, n as f64 / frames))
-            })
-            .collect();
-        tracing::info!("bandaid translation parts by thread, on {role}, a frame: {}", if parts.is_empty() { "none".to_owned() } else { parts.join("; ") });
-    }
 }

@@ -114,7 +114,7 @@ const PAGES: [(&str, &[Item]); 8] = [
     ("EFFECTS", &[x("exposure"), x("vibrance"), x("texture_detail"), x("vignette"), x("screen_overlay"), x("lens_flare"), x("depth_of_field")]),
     ("FOLDERS", &[Item::Folder(0), Item::Folder(1), Item::Folder(2), Item::Folder(3)]),
     ("CONTROLLER", &[Item::DsTriggers, Item::DsLightbar]),
-    ("KEYBOARD", &[x("mouse_look"), x("mouse_sensitivity"), x("mouse_invert"), x("vehicle_camera")]),
+    ("KEYBOARD", &[x("mouse_look"), x("mouse_sensitivity"), x("mouse_invert"), x("vehicle_camera"), x("prompts")]),
 ];
 
 /// What a key of the foot does.
@@ -137,6 +137,24 @@ struct Paths {
     log: PathBuf,
     launch: PathBuf,
     agility: PathBuf,
+}
+
+/// The MFG Unlocker's DLL where bandaid.exe (`exe`) looks for it (`apps/larp/src/mfg.rs` `find`, in its order),
+/// or `None`.
+fn mfg_dll(exe: &Path) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(bin) = exe.parent() {
+        candidates.push(bin.join("winmm.dll"));
+        candidates.push(bin.join("mfg").join("winmm.dll"));
+        if let Some(root) = bin.parent() {
+            candidates.push(root.join("mfg").join("winmm.dll"));
+        }
+        candidates.push(bin.join("mfg").join("MFGUnlocker.dll"));
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+        candidates.push(local.join("larp").join("mfg").join("winmm.dll"));
+    }
+    candidates.into_iter().find(|p| p.is_file())
 }
 
 impl Paths {
@@ -622,7 +640,16 @@ impl App {
                         default: now.eq_ignore_ascii_case(ini::default_of(key)),
                     },
                     about: self.ini.help(key),
-                    effect: bad.map_or_else(|| later.to_owned(), |b| capital(&b)),
+                    effect: match (bad, item) {
+                        (Some(b), _) => capital(&b),
+                        (None, Item::MfgUnlocker) => match mfg_dll(&self.paths.exe) {
+                            Some(found) => format!("winmm.dll found: {}. {later}", short(&found.display().to_string(), 60)),
+                            None => "winmm.dll not found: get it from github.com/dashdogy/MFG-Unlocker and put it in \
+                                     bin\\mfg. Without it, on changes nothing."
+                                .into(),
+                        },
+                        (None, _) => later.to_owned(),
+                    },
                     tone: Tone::Later,
                     hints: page_keys(vec![
                         (vec!["\u{2190}", "\u{2192}"], "Change".into(), Act::Right),

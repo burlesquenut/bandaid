@@ -32,7 +32,7 @@ pub struct Extra {
     pub values: &'static [(&'static str, &'static str)],
 }
 
-pub const EXTRAS: [Extra; 25] = [
+pub const EXTRAS: [Extra; 26] = [
     Extra { key: "first_person", label: "First person", default: "default", values: &[("default", "Default (F10)"), ("off", "Off"), ("on", "On")] },
     Extra { key: "hdr", label: "HDR", default: "off", values: &[("off", "Off (SDR)"), ("on", "HDR10")] },
     Extra { key: "hud_placement", label: "HUD placement", default: "default", values: &[("default", "Default (F10)"), ("centered", "Centered"), ("edges", "Radar at the screen's edge")] },
@@ -56,6 +56,7 @@ pub const EXTRAS: [Extra; 25] = [
     Extra { key: "mouse_sensitivity", label: "Look sensitivity", default: "default", values: &[("0.1", "0.1"), ("0.25", "0.25"), ("0.5", "0.5"), ("0.75", "0.75"), ("default", "1.0"), ("1.25", "1.25"), ("1.5", "1.5"), ("2", "2.0"), ("3", "3.0")] },
     Extra { key: "mouse_invert", label: "Invert mouse Y", default: "off", values: &[("off", "Off"), ("on", "On")] },
     Extra { key: "vehicle_camera", label: "Vehicle camera", default: "auto", values: &[("auto", "Centre after 1.5 s"), ("off", "Stay where turned"), ("on", "The game's")] },
+    Extra { key: "prompts", label: "Button prompts", default: "auto", values: &[("auto", "Auto"), ("keys", "Key caps"), ("playstation", "PlayStation"), ("xbox", "Xbox")] },
     Extra { key: "movies", label: "Movies", default: "play", values: &[("play", "Play"), ("logos", "Skip logos and intros"), ("all", "Skip all")] },
     Extra { key: "log_level", label: "Log detail", default: "full", values: &[("full", "Full (for bug reports)"), ("warnings", "Warnings only")] },
 ];
@@ -210,6 +211,11 @@ mouse_invert = off
 ; The camera behind a vehicle with the mouse: auto (it centres 1.5 s after the mouse last moved),
 ; off (it stays where turned) or on (the game's own centring).
 vehicle_camera = auto
+
+; The pictures of the buttons the game shows: auto (key caps with the keyboard and mouse or no pad,
+; PlayStation symbols with a DualSense or DualShock 4, else the game's Xbox buttons), keys (the keys
+; controls.ini binds, as key caps), playstation or xbox.
+prompts = auto
 
 ; The game's videos: play, logos (the logos and intros are skipped) or all (every video is
 ; skipped).

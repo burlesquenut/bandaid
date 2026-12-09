@@ -15,7 +15,16 @@
 //!   `larp.exe`'s own; `sensitivity`, `invert_y`, `wheel_invert` beside the bindings
 //! - Cursor captured on a click in the window (in `mnk` mode, or `auto` before a
 //!   pad has pressed anything); let go on focus loss, `F10`, `F2`, `Alt+Tab`, or once a
-//!   pad presses something (the keyboard and mouse no longer press the pad then)
+//!   pad presses something (the keyboard and mouse no longer press the pad then). While
+//!   captured the cursor is held at the client area's centre (larpcity b4a934f), and the
+//!   mouse's raw input is moved to the capturing window (larpcity 0aa3fc8); F10 (a system
+//!   key) lets it go and it is taken back at the first mouse move after the menu closes
+//!   (larpcity 2cf1ff7)
+//! - Where the player sits picks among the keys (`binds.rs`, `crate::vehicle::seat`):
+//!   keyboard driving, the in-vehicle keys, the pilot seat's flight keys, walk
+//!   (larpcity 66269a7, ab2b8f9, 83cf82f, 4cca837, 43620b3, 5d6dee0). Off unless asked:
+//!   `lmb_melee` (LARP_LMB_MELEE), `ads_sensitivity` (LARP_ADS_SENS), `flight_mouse`
+//!   (LARP_FLIGHT_MOUSE)
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -25,8 +34,9 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering}
 use super::binds::{self, Binds};
 use super::{KeyState, PadState};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ControlsMode {
+/// What `LARP_CONTROLS` asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlsMode {
     Auto,
     Mnk,
     Pad,
@@ -62,6 +72,25 @@ static RAW_WINDOW: AtomicUsize = AtomicUsize::new(0);
 static SENS_BITS: AtomicU32 = AtomicU32::new(0);
 static INVERT_Y: AtomicBool = AtomicBool::new(false);
 static WHEEL_INVERT: AtomicBool = AtomicBool::new(false);
+/// `lmb_melee` / `LARP_LMB_MELEE` (off): on foot and unarmed, the left mouse button also
+/// presses X (melee; larpcity ab2b8f9).
+static LMB_MELEE: AtomicBool = AtomicBool::new(false);
+/// `ads_sensitivity` / `LARP_ADS_SENS` (1.0: no change; 0.1 to 2.0): the look's sensitivity
+/// times this while a weapon is aimed on foot, the 1:1 look and the stick alike (larpcity ab2b8f9).
+static ADS_SENS_BITS: AtomicU32 = AtomicU32::new(0);
+/// `flight_mouse` / `LARP_FLIGHT_MOUSE` (off): in the pilot's seat, with flight keys bound,
+/// the mouse flies (the left stick's pitch and roll) instead of turning the camera (larpcity
+/// 83cf82f).
+static FLIGHT_MOUSE: AtomicBool = AtomicBool::new(false);
+/// The mouse flies now ([`FLIGHT_MOUSE`] in the pilot's seat, set by the poll): its counts go to
+/// the stick, not the title's look.
+static FLIGHT_MOUSE_LIVE: AtomicBool = AtomicBool::new(false);
+/// F10 let the capture go (1), and the menu has been seen open since (2): taken back at the first
+/// mouse move after it closes (larpcity 2cf1ff7).
+static MENU_CAPTURE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(MENU_CAP_IDLE);
+const MENU_CAP_IDLE: u8 = 0;
+const MENU_CAP_F10_PENDING: u8 = 1;
+const MENU_CAP_OPEN: u8 = 2;
 
 const MB_LEFT: u32 = 1 << 0;
 const MB_RIGHT: u32 = 1 << 1;
@@ -104,6 +133,12 @@ pub(crate) fn direct_aim() -> Option<super::mnk::AimSettings> {
     })
 }
 
+/// The keys `controls.ini` (or the defaults) binds to each pad control, for
+/// the key-cap prompts.
+pub(super) fn prompt_keys() -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
+    load_config().prompt_keys()
+}
+
 fn load_config() -> &'static Binds {
     static CONFIG: OnceLock<Binds> = OnceLock::new();
     CONFIG.get_or_init(|| {
@@ -121,9 +156,11 @@ fn load_config() -> &'static Binds {
             let mut found = false;
             for path in candidates.into_iter().flatten() {
                 tried.push(path.display().to_string());
-                if let Ok(text) = std::fs::read_to_string(&path) {
+                // Not UTF-8 (UTF-16, a code page) or with a byte order mark: read all the same
+                // (larpcity db2e75e).
+                if let Ok(bytes) = std::fs::read(&path) {
                     tracing::info!(path = %path.display(), "loaded custom controls.ini");
-                    custom = binds::parse_ini(&text);
+                    custom = binds::parse_ini(&binds::decode_text(&bytes));
                     found = true;
                     break;
                 }
@@ -157,7 +194,42 @@ fn load_config() -> &'static Binds {
         SENS_BITS.store(sens.to_bits(), Ordering::Relaxed);
         INVERT_Y.store(invert_y, Ordering::Relaxed);
         WHEEL_INVERT.store(wheel_inv, Ordering::Relaxed);
+        // Switches the file does not set, from the environment (larpcity's names).
+        for (name, var) in [
+            ("walk", "LARP_WALK_KEY"),
+            ("walk_scale", "LARP_WALK_SCALE"),
+            ("keyboard_driving", "LARP_KEYBOARD_DRIVING"),
+            ("lmb_melee", "LARP_LMB_MELEE"),
+            ("ads_sensitivity", "LARP_ADS_SENS"),
+            ("flight_mouse", "LARP_FLIGHT_MOUSE"),
+        ] {
+            if !custom.contains_key(name)
+                && let Ok(v) = std::env::var(var)
+            {
+                custom.insert(name.to_owned(), v.trim().to_owned());
+            }
+        }
+        let flag = |name: &str| custom.get(name).and_then(|v| binds::on_off(v)).unwrap_or(false);
+        let ads = custom
+            .get("ads_sensitivity")
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+            .unwrap_or(1.0)
+            .clamp(0.1, 2.0);
+        LMB_MELEE.store(flag("lmb_melee"), Ordering::Relaxed);
+        ADS_SENS_BITS.store(ads.to_bits(), Ordering::Relaxed);
+        FLIGHT_MOUSE.store(flag("flight_mouse"), Ordering::Relaxed);
         let binds = Binds::from_ini(&custom);
+        tracing::info!(
+            profile = if binds.classic { "classic" } else { "owner" },
+            keyboard_driving = binds.keyboard_driving,
+            flight_keys = binds.flight,
+            walk_scale = binds.walk_scale,
+            lmb_melee = flag("lmb_melee"),
+            ads_sensitivity = ads,
+            flight_mouse = flag("flight_mouse"),
+            "keyboard and mouse: controls ready"
+        );
         let _ = INI.set(custom);
         binds
     })
@@ -179,13 +251,48 @@ pub(super) fn mouse_captured() -> bool {
     CAPTURED.load(Ordering::Relaxed)
 }
 
+/// `keyboard_driving` (on by default): at the wheel W / S are gas / brake (for the keyboard
+/// stand-in without a capture too, `gameinput::fallback`).
+pub(super) fn keyboard_driving() -> bool {
+    load_config().keyboard_driving
+}
+
+/// `ads_sensitivity`'s factor (1.0: none).
+fn ads_multiplier() -> f32 {
+    match ADS_SENS_BITS.load(Ordering::Relaxed) {
+        0 => 1.0,
+        bits => f32::from_bits(bits).clamp(0.1, 2.0),
+    }
+}
+
+/// On foot, the wheel shut and unarmed, LMB also presses X when `lmb_melee` is on (larpcity
+/// ab2b8f9). An unknown weapon presses nothing, so hip fire never melees.
+fn lmb_melee(enabled: bool, on_foot: bool, wheel_open: bool, mb: u32, unarmed: Option<bool>) -> u32 {
+    if enabled && on_foot && !wheel_open && mb & MB_LEFT != 0 && unarmed == Some(true) { super::X } else { 0 }
+}
+
+/// Of a key axis and a mouse axis, the one pushed further (larpcity 83cf82f).
+fn stronger(key: f32, mouse: f32) -> f32 {
+    if mouse.abs() > key.abs() { mouse } else { key }
+}
+
 /// Raw mouse input for `hwnd`, again each time the focus moves to another
 /// of the process's windows (the title's, or the one the picture is shown in).
 fn register_raw_mouse(hwnd: *mut c_void) {
-    use windows_sys::Win32::UI::Input::{RAWINPUTDEVICE, RegisterRawInputDevices};
     // SAFETY: a plain query.
     let foreground = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-    if foreground != hwnd || RAW_WINDOW.swap(hwnd as usize, Ordering::Relaxed) == hwnd as usize {
+    if foreground != hwnd {
+        return;
+    }
+    retarget_raw_mouse(hwnd);
+}
+
+/// Raw mouse input for `hwnd` unless it already has it: also when it takes the capture, so the
+/// counts follow the window that holds the cursor (larpcity 0aa3fc8). A failed registration is
+/// tried again at the next message.
+fn retarget_raw_mouse(hwnd: *mut c_void) {
+    use windows_sys::Win32::UI::Input::{RAWINPUTDEVICE, RegisterRawInputDevices};
+    if hwnd.is_null() || RAW_WINDOW.swap(hwnd as usize, Ordering::Relaxed) == hwnd as usize {
         return;
     }
     let _ = load_config();
@@ -203,48 +310,48 @@ fn register_raw_mouse(hwnd: *mut c_void) {
     // SAFETY: one device entry for a window of this process, on its thread.
     if unsafe { RegisterRawInputDevices(&rid, 1, size_of::<RAWINPUTDEVICE>() as u32) } == 0 {
         tracing::warn!("mouse: RegisterRawInputDevices failed");
+        RAW_WINDOW.store(0, Ordering::Relaxed);
     } else {
         tracing::info!("mouse: Raw Input registered for KB+M camera control");
     }
 }
 
-fn set_capture(hwnd: *mut c_void, capture: bool) {
+/// The cursor held on one pixel at the client area's centre while captured (larpcity b4a934f,
+/// #1063): a clip of the whole client area let the pointer ride its edges.
+fn clip_cursor_to_client_center(hwnd: *mut c_void) {
     use windows_sys::Win32::Foundation::{POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{ClipCursor, GetClientRect, ShowCursor};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ClipCursor, GetClientRect, SetCursorPos};
+    let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    // SAFETY: plain Win32 calls with locals.
+    unsafe {
+        if GetClientRect(hwnd, &mut rc) == 0 {
+            return;
+        }
+        let mut center = POINT { x: (rc.left + rc.right) / 2, y: (rc.top + rc.bottom) / 2 };
+        if ClientToScreen(hwnd, &mut center) == 0 {
+            return;
+        }
+        SetCursorPos(center.x, center.y);
+        let clip = RECT { left: center.x, top: center.y, right: center.x + 1, bottom: center.y + 1 };
+        ClipCursor(&clip);
+    }
+}
+
+fn set_capture(hwnd: *mut c_void, capture: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ClipCursor, ShowCursor};
     if CAPTURED.swap(capture, Ordering::Relaxed) == capture {
         return;
     }
     // SAFETY: plain Win32 calls on the window's thread, with locals.
     unsafe {
         if capture {
-            let mut rc = RECT {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            };
-            if GetClientRect(hwnd, &mut rc) != 0 {
-                let mut tl = POINT {
-                    x: rc.left,
-                    y: rc.top,
-                };
-                let mut br = POINT {
-                    x: rc.right,
-                    y: rc.bottom,
-                };
-                ClientToScreen(hwnd, &mut tl);
-                ClientToScreen(hwnd, &mut br);
-                let clip = RECT {
-                    left: tl.x,
-                    top: tl.y,
-                    right: br.x,
-                    bottom: br.y,
-                };
-                ClipCursor(&clip);
+            if !mouse_thread() || THREAD_FAILED.load(Ordering::Relaxed) {
+                retarget_raw_mouse(hwnd);
             }
+            clip_cursor_to_client_center(hwnd);
             while ShowCursor(0) >= 0 {}
-            tracing::debug!("mouse: captured for camera look");
+            tracing::debug!("mouse: captured for camera look (centre-locked)");
         } else {
             ClipCursor(std::ptr::null());
             crate::mouselook::set_captured(hwnd, false);
@@ -252,6 +359,8 @@ fn set_capture(hwnd: *mut c_void, capture: bool) {
             MOUSE_BUTTONS.store(0, Ordering::Relaxed);
             RAW_DX.store(0, Ordering::Relaxed);
             RAW_DY.store(0, Ordering::Relaxed);
+            FLIGHT_MOUSE_LIVE.store(false, Ordering::Relaxed);
+            crate::mouselook::set_aim_scale(1.0);
             tracing::debug!("mouse: released");
         }
     }
@@ -285,6 +394,17 @@ pub(super) fn handle_window_message(
     if pad_used && CAPTURED.load(Ordering::Relaxed) {
         set_capture(hwnd, false);
     }
+    // F10 let the capture go: once its menu has been open and is shut again, the first mouse
+    // move takes it back (larpcity 2cf1ff7).
+    let menu_open = super::f10_open();
+    match MENU_CAPTURE.load(Ordering::Relaxed) {
+        MENU_CAP_F10_PENDING if menu_open => MENU_CAPTURE.store(MENU_CAP_OPEN, Ordering::Relaxed),
+        MENU_CAP_OPEN if !menu_open && !pad_used && matches!(message, wm::WM_MOUSEMOVE | wm::WM_INPUT) => {
+            MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);
+            set_capture(hwnd, true);
+        }
+        _ => {}
+    }
 
     let x_bit = || match (wparam >> 16) as u16 {
         1 => MB_X1,
@@ -292,10 +412,19 @@ pub(super) fn handle_window_message(
         _ => 0,
     };
     match message {
-        wm::WM_KILLFOCUS => set_capture(hwnd, false),
-        wm::WM_ACTIVATE if (wparam & 0xFFFF) == 0 => set_capture(hwnd, false),
+        wm::WM_KILLFOCUS => {
+            MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);
+            set_capture(hwnd, false);
+        }
+        wm::WM_ACTIVATE if (wparam & 0xFFFF) == 0 => {
+            MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);
+            set_capture(hwnd, false);
+        }
+        // The centre moved with the window (larpcity b4a934f).
+        wm::WM_ACTIVATE | wm::WM_SIZE | wm::WM_MOVE if CAPTURED.load(Ordering::Relaxed) => clip_cursor_to_client_center(hwnd),
         wm::WM_LBUTTONDOWN => {
-            if !CAPTURED.load(Ordering::Relaxed) && !pad_used {
+            if !CAPTURED.load(Ordering::Relaxed) && !pad_used && !menu_open {
+                MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);
                 set_capture(hwnd, true);
                 return true;
             }
@@ -317,8 +446,15 @@ pub(super) fn handle_window_message(
             };
             WHEEL_ACCUM.fetch_add(signed, Ordering::Relaxed);
         }
-        // F10 (larp's settings menu) and F2 give the cursor back; a click takes it again.
-        wm::WM_KEYDOWN if wparam == 0x79 || wparam == 0x71 => set_capture(hwnd, false),
+        // F10 (larp's settings menu; a system key, `WM_SYSKEYDOWN`) gives the cursor back until
+        // the menu shuts (larpcity 2cf1ff7); F2 until a click takes it again.
+        wm::WM_KEYDOWN | wm::WM_SYSKEYDOWN if wparam == 0x79 => {
+            if CAPTURED.load(Ordering::Relaxed) && !menu_open {
+                set_capture(hwnd, false);
+                MENU_CAPTURE.store(MENU_CAP_F10_PENDING, Ordering::Relaxed);
+            }
+        }
+        wm::WM_KEYDOWN if wparam == 0x71 => set_capture(hwnd, false),
         wm::WM_INPUT if (!mouse_thread() || THREAD_FAILED.load(Ordering::Relaxed)) && CAPTURED.load(Ordering::Relaxed) => raw_mouse_message(lparam),
         _ => {}
     }
@@ -363,7 +499,10 @@ fn raw_mouse_message(lparam: isize) {
     let m = unsafe { &raw.data.mouse };
     // Relative motion only: the title's look takes it 1:1 where it can
     // (Alt held keeps it on the stick, for mini-games that read the stick).
-    if (m.usFlags & 1) == 0 && (alt_held() || !crate::mouselook::feed(m.lLastX, m.lLastY)) {
+    // The mouse flying an aircraft (`flight_mouse`) moves the stick, not the look.
+    if (m.usFlags & 1) == 0
+        && (FLIGHT_MOUSE_LIVE.load(Ordering::Relaxed) || alt_held() || !crate::mouselook::feed(m.lLastX, m.lLastY))
+    {
         RAW_DX.fetch_add(m.lLastX, Ordering::Relaxed);
         RAW_DY.fetch_add(m.lLastY, Ordering::Relaxed);
     }
@@ -470,14 +609,37 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         },
     };
     let notch = |vk: u8| (vk == binds::WHEEL_UP && wheel > 0) || (vk == binds::WHEEL_DOWN && wheel < 0);
-    binds::IN_VEHICLE.store(crate::vehicle::in_vehicle(), Ordering::Relaxed);
-    let pressed = STATE.lock().unwrap_or_else(|e| e.into_inner()).step(cfg, held, notch, std::time::Instant::now());
+    // Where the player sits: the wheel's and the pilot seat's keys (`binds`).
+    let seat = crate::vehicle::seat();
+    let pressed = STATE.lock().unwrap_or_else(|e| e.into_inner()).step(cfg, held, notch, std::time::Instant::now(), seat);
+    let mut buttons = pressed.buttons;
+    let (mut left_x, mut left_y) = (pressed.left[0], pressed.left[1]);
+
+    // Weapon-aware extras (off unless asked; larpcity ab2b8f9): the weapon is read only for them,
+    // on foot.
+    let melee_on = LMB_MELEE.load(Ordering::Relaxed);
+    let ads = ads_multiplier();
+    let mut aiming = false;
+    if (melee_on || ads != 1.0) && seat == binds::Seat::None {
+        let wheel_open = crate::mouselook::radial_wheel_active();
+        let unarmed = crate::vehicle::is_unarmed();
+        buttons |= lmb_melee(melee_on, true, wheel_open, mb, unarmed);
+        aiming = !wheel_open && unarmed == Some(false) && pressed.left_trigger > 0.5;
+    }
+    let look_scale = if aiming { ads } else { 1.0 };
+    if ads != 1.0 {
+        // The 1:1 look's share (`crate::mouselook`).
+        crate::mouselook::set_aim_scale(look_scale);
+    }
+    // The mouse flies in the pilot's seat (`flight_mouse`, with flight keys bound).
+    let flight_mouse = FLIGHT_MOUSE.load(Ordering::Relaxed) && cfg.flight && seat == binds::Seat::AircraftPilot;
+    FLIGHT_MOUSE_LIVE.store(flight_mouse, Ordering::Relaxed);
 
     let dx = RAW_DX.swap(0, Ordering::Relaxed) as f32;
     let dy = RAW_DY.swap(0, Ordering::Relaxed) as f32;
     let sens = f32::from_bits(SENS_BITS.load(Ordering::Relaxed)).max(0.05);
     // Raw mouse counts per poll to [-1, 1] stick deflection.
-    let scale = 0.045 * sens;
+    let scale = 0.045 * sens * look_scale;
     let mut rx = (dx * scale).clamp(-1.0, 1.0);
     let y_sign = if INVERT_Y.load(Ordering::Relaxed) {
         1.0
@@ -485,6 +647,11 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         -1.0
     };
     let mut ry = (dy * scale * y_sign).clamp(-1.0, 1.0);
+    if flight_mouse {
+        left_x = stronger(left_x, rx);
+        left_y = stronger(left_y, ry);
+        (rx, ry) = (0.0, 0.0);
+    }
 
     // Keys bound to the right stick while the mouse is still.
     if rx == 0.0 {
@@ -495,11 +662,11 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     }
 
     PadState {
-        buttons: pressed.buttons,
+        buttons,
         left_trigger: pressed.left_trigger,
         right_trigger: pressed.right_trigger,
-        left_x: pressed.left[0],
-        left_y: pressed.left[1],
+        left_x,
+        left_y,
         right_x: rx,
         right_y: ry,
     }
@@ -517,5 +684,25 @@ mod tests {
         assert!(!direct_mode(Some("stick")));
         assert!(!direct_mode(Some(" Stick ")));
         assert!(!direct_mode(Some("emulated")));
+    }
+
+    /// larpcity ab2b8f9: LMB melees on foot, unarmed and out of the wheel only.
+    #[test]
+    fn lmb_melee_only_on_foot_unarmed() {
+        use super::super::X;
+        assert_eq!(lmb_melee(true, true, false, MB_LEFT, Some(true)), X);
+        assert_eq!(lmb_melee(false, true, false, MB_LEFT, Some(true)), 0);
+        assert_eq!(lmb_melee(true, false, false, MB_LEFT, Some(true)), 0);
+        assert_eq!(lmb_melee(true, true, true, MB_LEFT, Some(true)), 0);
+        assert_eq!(lmb_melee(true, true, false, MB_LEFT, Some(false)), 0);
+        assert_eq!(lmb_melee(true, true, false, MB_LEFT, None), 0);
+        assert_eq!(lmb_melee(true, true, false, MB_RIGHT, Some(true)), 0);
+    }
+
+    #[test]
+    fn the_stronger_axis_wins() {
+        assert_eq!(stronger(1.0, 0.5), 1.0);
+        assert_eq!(stronger(0.0, -0.5), -0.5);
+        assert_eq!(stronger(-1.0, 0.9), -1.0);
     }
 }

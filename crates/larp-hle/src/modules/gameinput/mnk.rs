@@ -296,7 +296,9 @@ fn config() -> Option<&'static Bindings> {
     CONFIG
         .get_or_init(|| {
             let file = std::env::var_os("LARP_MNK_BINDINGS")?;
-            match std::fs::read_to_string(&file).map_err(|e| e.to_string()).and_then(|s| parse(&s)) {
+            // UTF-16, a code page or a byte order mark read too (larpcity db2e75e).
+            let text = std::fs::read(&file).map(|b| super::binds::decode_text(&b));
+            match text.map_err(|e| e.to_string()).and_then(|s| parse(&s)) {
                 Ok(b) => {
                     tracing::info!(
                         file = %std::path::Path::new(&file).display(),
@@ -318,6 +320,58 @@ fn config() -> Option<&'static Bindings> {
 
 pub(crate) fn enabled() -> bool {
     config().is_some()
+}
+
+/// The keys `bindings.ini` binds to each pad control, in the file's order:
+/// what the key-cap prompts show (`larp_game::prompts::use_bound_keys`).
+/// The `Sprint` keys click the left stick, after the keys bound to it; the
+/// right stick's directions are the mouse unless the file binds them.
+/// Empty when `bindings.ini` is not in charge.
+pub(super) fn prompt_keys() -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
+    config().map(prompt_keys_of).unwrap_or_default()
+}
+
+fn prompt_keys_of(b: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
+    use larp_core::pad::PadControl as C;
+    let add = |keys: &mut Vec<u8>, more: &[u8]| {
+        for &k in more {
+            if !keys.contains(&k) {
+                keys.push(k);
+            }
+        }
+    };
+    let mut out: Vec<(C, Vec<u8>)> = super::binds::PROMPT_BUTTONS
+        .iter()
+        .map(|&(control, bit)| {
+            let mut keys = Vec::new();
+            for &(k, bound) in &b.buttons {
+                if bound == bit {
+                    add(&mut keys, &[k]);
+                }
+            }
+            if bit == LEFT_STICK {
+                add(&mut keys, &b.sprint);
+            }
+            (control, keys)
+        })
+        .collect();
+    // `AXES`' order: LT, RT, the left stick's left, right, down, up, the right stick's.
+    let axes = [
+        C::LeftTrigger,
+        C::RightTrigger,
+        C::LeftStickLeft,
+        C::LeftStickRight,
+        C::LeftStickDown,
+        C::LeftStickUp,
+        C::RightStickLeft,
+        C::RightStickRight,
+        C::RightStickDown,
+        C::RightStickUp,
+    ];
+    for (control, keys) in axes.into_iter().zip(&b.axes) {
+        out.push((control, keys.clone()));
+    }
+    out
 }
 
 /// The cursor is hidden: mouse and keyboard on, F10 closed, the cursor held
@@ -628,4 +682,27 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: 
         }
     }
     None
+}
+
+#[cfg(test)]
+mod prompt_tests {
+    use larp_core::pad::PadControl;
+
+    fn keys(text: &str, control: PadControl) -> Vec<u8> {
+        let b = super::parse(text).unwrap();
+        super::prompt_keys_of(&b).into_iter().find(|(c, _)| *c == control).map(|(_, k)| k).unwrap()
+    }
+
+    #[test]
+    fn prompt_keys_follow_the_file() {
+        let file = "A = Space, Enter\nY = F\nLS = C\nSprint = Shift\nMoveUp = W\nRT = Mouse1\nLookUp = Up";
+        assert_eq!(keys(file, PadControl::A), vec![b' ', 0x0D]);
+        assert_eq!(keys(file, PadControl::Y), vec![b'F']);
+        // The left stick: its own key, then the sprint keys.
+        assert_eq!(keys(file, PadControl::LeftStick), vec![b'C', 0x10]);
+        assert_eq!(keys(file, PadControl::LeftStickUp), vec![b'W']);
+        assert_eq!(keys(file, PadControl::RightTrigger), vec![0x01]);
+        assert_eq!(keys(file, PadControl::RightStickUp), vec![0x26]);
+        assert!(keys(file, PadControl::B).is_empty());
+    }
 }

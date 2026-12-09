@@ -7813,7 +7813,6 @@ fn readable(
     if crate::descriptor::stage::of_nothing(view) {
         #[cfg(feature = "diagnostics")]
         drawstat::add(found, 1);
-        crate::fillprobe::readable(crate::fillprobe::R_NOTHING);
         return Some(Steady::Any);
     }
     let mut steady = None;
@@ -7882,7 +7881,6 @@ fn readable(
         let declared = kind == ResourceType::Uav && !shadow.writes_stay();
         if shadow.only_held() {
             let _first = shadow.owned_use(list, address, len, Ask::sized(who, len));
-            crate::fillprobe::readable(if _first { crate::fillprobe::R_HELD_FIRST } else { crate::fillprobe::R_HELD_AGAIN });
             steady = match (shadow.uploaded(), declared) {
                 (_, true) => None,
                 (true, false) => Some(Steady::Object),
@@ -7896,7 +7894,6 @@ fn readable(
             }
         } else {
             shadow.refresh(list, address, len, Ask::sized(who, len));
-            crate::fillprobe::readable(crate::fillprobe::R_REFRESH);
             if !declared {
                 steady = Some(Steady::Read);
             }
@@ -7912,7 +7909,6 @@ fn readable(
             // A shader that cannot store to buffers leaves the range as
             // the title has it: nothing to find afterwards.
             if STORES.get() {
-                crate::fillprobe::readable(crate::fillprobe::R_GPU_WRITES);
                 shadow.gpu_writes(list, address, len);
             } else {
                 #[cfg(feature = "diagnostics")]
@@ -7971,17 +7967,6 @@ fn readable(
                     const SHADER_READ: u32 = 0x40 | 0x80;
                     list.uses(this, copy, SHADER_READ);
                 }
-                crate::fillprobe::readable(if written_here {
-                    crate::fillprobe::R_TEX_CAST_WRITTEN
-                } else if aliased {
-                    crate::fillprobe::R_TEX_ALIAS
-                } else if placed.is_some() {
-                    crate::fillprobe::R_TEX_PLACED
-                } else if copy.flags() & 0x2 != 0 {
-                    crate::fillprobe::R_TEX_DEPTH
-                } else {
-                    crate::fillprobe::R_TEX_PLAIN
-                });
                 // Read again in the list, the note stands until a texture
                 // of the list is written: but a view placed by the title,
                 // an alias's copy, and a depth texture (a draw between may
@@ -8025,7 +8010,6 @@ fn readable(
                 crate::skinstat::written(*resource as usize, &d);
             }
             if let Some(copy) = &side.copy {
-                crate::fillprobe::readable(crate::fillprobe::R_TEX_UNORDERED);
                 list.uses(*resource as This, copy, UNORDERED_ACCESS);
                 match &side.twin {
                     // Unordered access to a depth texture is its colour

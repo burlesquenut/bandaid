@@ -1687,25 +1687,13 @@ impl Store {
             return;
         }
         self.looked = frame;
-        let figures = crate::cardmem::figures();
-        if figures.is_none() {
-            premise(KEPT_NO_BUDGET, || {
-                "the system reports no budget for the card's memory: nothing is kept, or up to LARP_KEPT_MAX_MB if set"
-                    .into()
-            });
-        }
+        let Some(f) = crate::cardmem::figures() else {
+            premise(KEPT_NO_BUDGET, || "the system reports no budget for the card's memory: nothing is kept".into());
+            while self.drop_oldest(frame).is_some() {}
+            return;
+        };
         let finished = crate::host::finished();
         self.going.retain(|&(started, at, _)| finished < started || frame < at + GOING_FRAMES);
-        // larp-dilih 1.2.4.1: a cap on every card besides the trim to the
-        // budget ([`kept_cap`]).
-        if let Some(cap) = kept_cap(kept_cap_setting(), auto_cap(), figures.map(|f| f.target())) {
-            while self.kept_bytes > cap {
-                if self.drop_oldest(frame).is_none() {
-                    break;
-                }
-            }
-        }
-        let Some(f) = figures else { return };
         let going: u64 = self.going.iter().map(|g| g.2).sum();
         let asked = (f.used + f.reserve()).saturating_sub(f.target());
         if asked == 0 {
@@ -1732,66 +1720,6 @@ impl Store {
         crate::cardmem::add(crate::cardmem::KEPT_DROPPED_BYTES, s.bytes);
         Some(s.bytes)
     }
-}
-
-/// `LARP_KEPT_MAX_MB` (or CNF's name for it, `LARP_KEPT_MIPS_MB`), read
-/// once: a cap on the kept textures' bytes besides the trim to the card's
-/// budget ([`kept_cap`]; larp-dilih).
-fn kept_cap_setting() -> Option<&'static str> {
-    static SET: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    SET.get_or_init(|| ["LARP_KEPT_MAX_MB", "LARP_KEPT_MIPS_MB"].into_iter().find_map(|n| std::env::var(n).ok()))
-        .as_deref()
-}
-
-/// Whether the automatic cap holds (`LARP_KEPT_AUTO_CAP=0` or `off`: no; on
-/// by default, as larp-dilih: no measurable cost on a 10 GB card, and on
-/// 24 GB cards it stops the slow growth that ended in a device removal).
-/// Read once.
-fn auto_cap() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("LARP_KEPT_AUTO_CAP").map_or(true, |v| !matches!(v.trim(), "0" | "off")))
-}
-
-/// The automatic cap: a 24th of the target within 128 MiB..1 GiB
-/// (larp-dilih 1.2.4.1). Uncapped on a 4090 (a budget of 22 GB) the kept
-/// textures grew 5.8 GB in 40 minutes and still grew after (a device
-/// removal at 100 minutes).
-fn twenty_fourth(target: u64) -> u64 {
-    (target / 24).clamp(128 << 20, 1 << 30)
-}
-
-/// The kept textures' cap: a number `setting` asks for, that many MiB; else,
-/// with the card's memory target `target`, [`twenty_fourth`] where `auto` is
-/// on or the setting is `auto`, else none. With no target (no budget
-/// reported) only a number keeps anything.
-fn kept_cap(setting: Option<&str>, auto: bool, target: Option<u64>) -> Option<u64> {
-    let setting = setting.map(str::trim);
-    if let Some(mb) = setting.and_then(|s| s.parse::<u64>().ok()) {
-        return Some(mb.saturating_mul(1 << 20));
-    }
-    match target {
-        None => Some(0),
-        Some(t) if auto || setting.is_some_and(|s| s.eq_ignore_ascii_case("auto")) => Some(twenty_fourth(t)),
-        Some(_) => None,
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn kept_cap_follows_the_setting_and_caps_every_card_by_default() {
-    const MB: u64 = 1 << 20;
-    const GB: u64 = 1 << 30;
-    assert_eq!(kept_cap(None, true, Some(7680 * MB)), Some(320 * MB));
-    assert_eq!(kept_cap(None, true, Some(12 * GB)), Some(512 * MB));
-    assert_eq!(kept_cap(None, true, Some(2 * GB)), Some(128 * MB));
-    assert_eq!(kept_cap(None, true, Some(20_808 * MB)), Some(867 * MB));
-    assert_eq!(kept_cap(None, true, Some(24 * GB)), Some(GB));
-    assert_eq!(kept_cap(None, true, Some(30 * GB)), Some(GB));
-    assert_eq!(kept_cap(Some("junk"), true, Some(16 * GB)), Some(GB * 16 / 24));
-    assert_eq!(kept_cap(None, false, Some(20 * GB)), None);
-    assert_eq!(kept_cap(Some("2048"), false, Some(20 * GB)), Some(2 * GB));
-    assert_eq!(kept_cap(None, true, None), Some(0));
-    assert_eq!(kept_cap(Some("300"), true, None), Some(300 * MB));
 }
 
 /// The bytes of the kept textures (`crate::hostmem`'s line), under the
