@@ -30,6 +30,36 @@ if (-not (Test-Path $title -PathType Leaf)) { throw "no game at ${title}: run co
 # options.ini: `key = value` lines, `;` starts a comment. A key left out keeps the value below.
 $ini = Join-Path $here 'options.ini'
 $opt = @{ frame_rate = '60'; stream_budget = 'default'; warm_up = 'used'; mfg_unlocker = 'off'; resolution = 'default'; display_mode = 'window'; monitor = 'main'; priority = 'normal'; ds_triggers = 'auto'; ds_lightbar = 'default'; cache_dir = 'default'; data_dir = 'default'; dlss_dir = 'none'; fsr_dir = 'none' }
+# The launcher's other rows: each key's default, its values, and the switches a value sets (a value with none
+# leaves the game's own or the F10 menu's choice). The launcher's table of them is apps\bandaid-launcher\src\ini.rs.
+$extra = [ordered]@{
+    first_person = @{ default = 'default'; values = @('default', 'off', 'on'); sets = @{ 'off' = @('LARP_FIRST_PERSON', '0'); 'on' = @('LARP_FIRST_PERSON', '1') } }
+    hdr = @{ default = 'off'; values = @('off', 'on'); sets = @{ 'on' = @('LARP_HDR', '1') } }
+    hud_placement = @{ default = 'default'; values = @('default', 'centered', 'edges'); sets = @{ 'centered' = @('LARP_HUD_PLACEMENT', 'centered'); 'edges' = @('LARP_HUD_PLACEMENT', 'screen edges') } }
+    hud_scale = @{ default = 'default'; values = @('default', '50%', '75%', '100%', '125%', '150%'); sets = @{ '50%' = @('LARP_HUD_SCALE', '50%'); '75%' = @('LARP_HUD_SCALE', '75%'); '100%' = @('LARP_HUD_SCALE', '100%'); '125%' = @('LARP_HUD_SCALE', '125%'); '150%' = @('LARP_HUD_SCALE', '150%') } }
+    upscaler = @{ default = 'default'; values = @('default', 'dlss', 'dlss-rr', 'fsr', 'dittosr', 'off'); sets = @{ 'dlss' = @('LARP_UPSCALER', 'dlss'); 'dlss-rr' = @('LARP_UPSCALER', 'dlss-rr'); 'fsr' = @('LARP_UPSCALER', 'fsr'); 'dittosr' = @('LARP_UPSCALER', 'dittosr'); 'off' = @('LARP_UPSCALER', 'off') } }
+    upscaler_quality = @{ default = 'default'; values = @('default', 'dlaa', 'ultra-quality', 'quality', 'balanced', 'performance', 'ultra-performance'); sets = @{ 'dlaa' = @('LARP_UPSCALER_SCALE', '1'); 'ultra-quality' = @('LARP_UPSCALER_SCALE', '0.77'); 'quality' = @('LARP_UPSCALER_SCALE', '0.6667'); 'balanced' = @('LARP_UPSCALER_SCALE', '0.58'); 'performance' = @('LARP_UPSCALER_SCALE', '0.5'); 'ultra-performance' = @('LARP_UPSCALER_SCALE', '0.3334') } }
+    sharpening = @{ default = 'default'; values = @('default', 'off', '0.1', '0.2', '0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '1'); sets = @{ 'off' = @('LARP_SHARPENING', 'off'); '0.1' = @('LARP_SHARPENING', '0.1'); '0.2' = @('LARP_SHARPENING', '0.2'); '0.3' = @('LARP_SHARPENING', '0.3'); '0.4' = @('LARP_SHARPENING', '0.4'); '0.5' = @('LARP_SHARPENING', '0.5'); '0.6' = @('LARP_SHARPENING', '0.6'); '0.7' = @('LARP_SHARPENING', '0.7'); '0.8' = @('LARP_SHARPENING', '0.8'); '0.9' = @('LARP_SHARPENING', '0.9'); '1' = @('LARP_SHARPENING', '1') } }
+    luma_sharpen = @{ default = 'off'; values = @('off', '0.2', '0.4', '0.65', '0.8', '1.0'); sets = @{ '0.2' = @('LARP_LUMASHARPEN', '0.2'); '0.4' = @('LARP_LUMASHARPEN', '0.4'); '0.65' = @('LARP_LUMASHARPEN', '0.65'); '0.8' = @('LARP_LUMASHARPEN', '0.8'); '1.0' = @('LARP_LUMASHARPEN', '1.0') } }
+    rr_model = @{ default = 'default'; values = @('default', 'd', 'e', 'f'); sets = @{ 'd' = @('LARP_DLSS_RR_PRESET', 'd'); 'e' = @('LARP_DLSS_RR_PRESET', 'e'); 'f' = @('LARP_DLSS_RR_PRESET', 'f') } }
+    frame_generation = @{ default = 'default'; values = @('default', 'off', '2x', '3x', '4x'); sets = @{ 'off' = @('LARP_FRAME_GENERATION', 'off'); '2x' = @('LARP_FRAME_GENERATION', '2x'); '3x' = @('LARP_FRAME_GENERATION', '3x'); '4x' = @('LARP_FRAME_GENERATION', '4x') } }
+    frame_generator = @{ default = 'default'; values = @('default', 'dlss', 'fsr', 'mvfg', 'ditto', 'skodar'); sets = @{ 'dlss' = @('LARP_FRAME_GENERATOR', 'dlss'); 'fsr' = @('LARP_FRAME_GENERATOR', 'fsr'); 'mvfg' = @('LARP_FRAME_GENERATOR', 'mvfg'); 'ditto' = @('LARP_FRAME_GENERATOR', 'ditto'); 'skodar' = @('LARP_FRAME_GENERATOR', 'skodar') } }
+    fg_backend = @{ default = 'native'; values = @('native', 'streamline'); sets = @{ 'streamline' = @('LARP_FG_BACKEND', 'streamline') } }
+    exposure = @{ default = 'default'; values = @('default', '-2.0', '-1.5', '-1.0', '-0.75', '-0.5', '-0.25', '0.0', '+0.25', '+0.5', '+0.75', '+1.0', '+1.5', '+2.0'); sets = @{ '-2.0' = @('LARP_EXPOSURE', '-2.0'); '-1.5' = @('LARP_EXPOSURE', '-1.5'); '-1.0' = @('LARP_EXPOSURE', '-1.0'); '-0.75' = @('LARP_EXPOSURE', '-0.75'); '-0.5' = @('LARP_EXPOSURE', '-0.5'); '-0.25' = @('LARP_EXPOSURE', '-0.25'); '0.0' = @('LARP_EXPOSURE', '0.0'); '+0.25' = @('LARP_EXPOSURE', '0.25'); '+0.5' = @('LARP_EXPOSURE', '0.5'); '+0.75' = @('LARP_EXPOSURE', '0.75'); '+1.0' = @('LARP_EXPOSURE', '1.0'); '+1.5' = @('LARP_EXPOSURE', '1.5'); '+2.0' = @('LARP_EXPOSURE', '2.0') } }
+    vibrance = @{ default = 'off'; values = @('-0.3', '-0.15', 'off', '0.15', '0.3', '0.5'); sets = @{ '-0.3' = @('LARP_VIBRANCE', '-0.3'); '-0.15' = @('LARP_VIBRANCE', '-0.15'); '0.15' = @('LARP_VIBRANCE', '0.15'); '0.3' = @('LARP_VIBRANCE', '0.3'); '0.5' = @('LARP_VIBRANCE', '0.5') } }
+    texture_detail = @{ default = 'default'; values = @('default', 'full', '1-down', '2-down'); sets = @{ 'full' = @('LARP_TEXTURE_DETAIL', '0'); '1-down' = @('LARP_TEXTURE_DETAIL', '1'); '2-down' = @('LARP_TEXTURE_DETAIL', '2') } }
+    vignette = @{ default = 'on'; values = @('on', 'off'); sets = @{ 'off' = @('LARP_NO_VIGNETTE', '1') } }
+    screen_overlay = @{ default = 'on'; values = @('on', 'off'); sets = @{ 'off' = @('LARP_NO_SCREEN_OVERLAY', '1') } }
+    lens_flare = @{ default = 'on'; values = @('on', 'off'); sets = @{ 'off' = @('LARP_NO_LENS_FLARE', '1') } }
+    depth_of_field = @{ default = 'on'; values = @('on', 'off'); sets = @{ 'off' = @('LARP_NO_DOF', '1') } }
+    mouse_look = @{ default = 'direct'; values = @('direct', 'stick'); sets = @{ 'stick' = @('LARP_MOUSE_MODE', 'stick') } }
+    mouse_sensitivity = @{ default = 'default'; values = @('0.1', '0.25', '0.5', '0.75', 'default', '1.25', '1.5', '2', '3'); sets = @{ '0.1' = @('LARP_MOUSE_SENS', '0.1'); '0.25' = @('LARP_MOUSE_SENS', '0.25'); '0.5' = @('LARP_MOUSE_SENS', '0.5'); '0.75' = @('LARP_MOUSE_SENS', '0.75'); '1.25' = @('LARP_MOUSE_SENS', '1.25'); '1.5' = @('LARP_MOUSE_SENS', '1.5'); '2' = @('LARP_MOUSE_SENS', '2'); '3' = @('LARP_MOUSE_SENS', '3') } }
+    mouse_invert = @{ default = 'off'; values = @('off', 'on'); sets = @{ 'on' = @('LARP_MOUSE_INVERT_Y', '1') } }
+    vehicle_camera = @{ default = 'auto'; values = @('auto', 'off', 'on'); sets = @{ 'off' = @('LARP_VEHICLE_AUTO_CENTER', 'off'); 'on' = @('LARP_VEHICLE_AUTO_CENTER', 'on') } }
+    movies = @{ default = 'play'; values = @('play', 'logos', 'all'); sets = @{ 'logos' = @('LARP_SKIP_BINK', '1'); 'all' = @('LARP_SKIP_BINK', 'all') } }
+    log_level = @{ default = 'full'; values = @('full', 'warnings'); sets = @{ 'warnings' = @('LARP_LOG', 'warn') } }
+}
+foreach ($k in $extra.Keys) { $opt[$k] = $extra[$k].default }
 if (Test-Path $ini) {
     foreach ($line in Get-Content $ini) {
         $t = ($line -replace '[;#].*$', '').Trim()
@@ -39,6 +69,9 @@ if (Test-Path $ini) {
         if ($null -eq $v -or -not $opt.ContainsKey($k)) { throw "${ini}: not an option: $line" }
         $opt[$k] = $v.Trim('"')
     }
+}
+foreach ($k in $extra.Keys) {
+    if ($opt[$k] -notin $extra[$k].values) { throw "${ini}: $k is one of $($extra[$k].values -join ', '), not $($opt[$k])" }
 }
 if ($opt['frame_rate'] -notin '30', '40', '60') {
     throw "${ini}: frame_rate is 30, 40 or 60, not $($opt['frame_rate'])"
@@ -104,6 +137,11 @@ if ($opt['monitor'] -ne 'main') { $env:LARP_MONITOR = $opt['monitor'] }
 # ds_triggers on/off and ds_lightbar fix what the DualSense gets (LARP_DS_TRIGGERS, LARP_DS_LIGHTBAR); auto/default leave it.
 if ($opt['ds_triggers'] -eq 'on') { $env:LARP_DS_TRIGGERS = '1' } elseif ($opt['ds_triggers'] -eq 'off') { $env:LARP_DS_TRIGGERS = '0' }
 if ($opt['ds_lightbar'] -ne 'default') { $env:LARP_DS_LIGHTBAR = $opt['ds_lightbar'] }
+# The other rows' switches ($extra): name, value pairs for the value chosen.
+foreach ($k in $extra.Keys) {
+    $set = $extra[$k].sets[$opt[$k].ToLowerInvariant()]
+    for ($i = 0; $set -and $i -lt $set.Count; $i += 2) { Set-Item "env:$($set[$i])" $set[$i + 1] }
+}
 if ($opt['resolution'] -ne 'default') { $env:LARP_RESOLUTION = $opt['resolution'] }
 if ($opt['cache_dir'] -ne 'default') { $env:LARP_CACHE_DIR = $opt['cache_dir'] }
 if ($opt['data_dir'] -ne 'default') { $env:LARP_DATA_DIR = $opt['data_dir'] }

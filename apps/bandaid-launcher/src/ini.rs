@@ -22,9 +22,52 @@ pub const KEYS: [(&str, &str); 14] = [
     ("fsr_dir", "none"),
 ];
 
+/// A row of the launcher that sets one of the game's switches at the start (`scripts\launch.ps1`'s `$extra`
+/// table holds the same keys and what each value sets).
+pub struct Extra {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub default: &'static str,
+    /// What options.ini holds, and what the row shows for it.
+    pub values: &'static [(&'static str, &'static str)],
+}
+
+pub const EXTRAS: [Extra; 25] = [
+    Extra { key: "first_person", label: "First person", default: "default", values: &[("default", "Default (F10)"), ("off", "Off"), ("on", "On")] },
+    Extra { key: "hdr", label: "HDR", default: "off", values: &[("off", "Off (SDR)"), ("on", "HDR10")] },
+    Extra { key: "hud_placement", label: "HUD placement", default: "default", values: &[("default", "Default (F10)"), ("centered", "Centered"), ("edges", "Radar at the screen's edge")] },
+    Extra { key: "hud_scale", label: "HUD scale", default: "default", values: &[("default", "Default (F10)"), ("50%", "50%"), ("75%", "75%"), ("100%", "100%"), ("125%", "125%"), ("150%", "150%")] },
+    Extra { key: "upscaler", label: "Upscaler", default: "default", values: &[("default", "Default (F10)"), ("dlss", "NVIDIA DLSS"), ("dlss-rr", "DLSS Ray Reconstruction"), ("fsr", "AMD FSR"), ("dittosr", "DittoSR"), ("off", "Off")] },
+    Extra { key: "upscaler_quality", label: "Upscaler quality", default: "default", values: &[("default", "Default (F10)"), ("dlaa", "DLAA (native)"), ("ultra-quality", "Ultra quality"), ("quality", "Quality"), ("balanced", "Balanced"), ("performance", "Performance"), ("ultra-performance", "Ultra performance")] },
+    Extra { key: "sharpening", label: "Sharpening", default: "default", values: &[("default", "Default (F10)"), ("off", "Off"), ("0.1", "0.1"), ("0.2", "0.2"), ("0.3", "0.3"), ("0.4", "0.4"), ("0.5", "0.5"), ("0.6", "0.6"), ("0.7", "0.7"), ("0.8", "0.8"), ("0.9", "0.9"), ("1", "1")] },
+    Extra { key: "luma_sharpen", label: "Luma sharpen", default: "off", values: &[("off", "Off"), ("0.2", "0.2"), ("0.4", "0.4 (light)"), ("0.65", "0.65 (medium)"), ("0.8", "0.8"), ("1.0", "1.0 (strong)")] },
+    Extra { key: "rr_model", label: "RR model", default: "default", values: &[("default", "Default"), ("d", "D"), ("e", "E"), ("f", "F")] },
+    Extra { key: "frame_generation", label: "Frame generation", default: "default", values: &[("default", "Default (F10)"), ("off", "Off"), ("2x", "2x"), ("3x", "3x"), ("4x", "4x")] },
+    Extra { key: "frame_generator", label: "Frame generator", default: "default", values: &[("default", "Default (F10)"), ("dlss", "NVIDIA DLSS"), ("fsr", "AMD FSR"), ("mvfg", "MVFG"), ("ditto", "Ditto"), ("skodar", "Skodar")] },
+    Extra { key: "fg_backend", label: "Frame gen. backend", default: "native", values: &[("native", "Native"), ("streamline", "NVIDIA Streamline")] },
+    Extra { key: "exposure", label: "Exposure", default: "default", values: &[("default", "Default (F10)"), ("-2.0", "-2.0 EV"), ("-1.5", "-1.5 EV"), ("-1.0", "-1.0 EV"), ("-0.75", "-0.75 EV"), ("-0.5", "-0.5 EV"), ("-0.25", "-0.25 EV"), ("0.0", "Off"), ("+0.25", "+0.25 EV"), ("+0.5", "+0.5 EV"), ("+0.75", "+0.75 EV"), ("+1.0", "+1.0 EV"), ("+1.5", "+1.5 EV"), ("+2.0", "+2.0 EV")] },
+    Extra { key: "vibrance", label: "Vibrance", default: "off", values: &[("-0.3", "-0.3 (less colour)"), ("-0.15", "-0.15"), ("off", "Off"), ("0.15", "0.15 (light)"), ("0.3", "0.3 (medium)"), ("0.5", "0.5 (strong)")] },
+    Extra { key: "texture_detail", label: "Texture detail", default: "default", values: &[("default", "Default (F10)"), ("full", "Full"), ("1-down", "1 level down"), ("2-down", "2 levels down")] },
+    Extra { key: "vignette", label: "Vignette", default: "on", values: &[("on", "On"), ("off", "Off")] },
+    Extra { key: "screen_overlay", label: "Screen overlay", default: "on", values: &[("on", "On"), ("off", "Off")] },
+    Extra { key: "lens_flare", label: "Lens flare", default: "on", values: &[("on", "On"), ("off", "Off")] },
+    Extra { key: "depth_of_field", label: "Depth of field", default: "on", values: &[("on", "On"), ("off", "Off")] },
+    Extra { key: "mouse_look", label: "Mouse look", default: "direct", values: &[("direct", "1:1 camera"), ("stick", "Right stick")] },
+    Extra { key: "mouse_sensitivity", label: "Look sensitivity", default: "default", values: &[("0.1", "0.1"), ("0.25", "0.25"), ("0.5", "0.5"), ("0.75", "0.75"), ("default", "1.0"), ("1.25", "1.25"), ("1.5", "1.5"), ("2", "2.0"), ("3", "3.0")] },
+    Extra { key: "mouse_invert", label: "Invert mouse Y", default: "off", values: &[("off", "Off"), ("on", "On")] },
+    Extra { key: "vehicle_camera", label: "Vehicle camera", default: "auto", values: &[("auto", "Centre after 1.5 s"), ("off", "Stay where turned"), ("on", "The game's")] },
+    Extra { key: "movies", label: "Movies", default: "play", values: &[("play", "Play"), ("logos", "Skip logos and intros"), ("all", "Skip all")] },
+    Extra { key: "log_level", label: "Log detail", default: "full", values: &[("full", "Full (for bug reports)"), ("warnings", "Warnings only")] },
+];
+
+/// The row of `key`, if it is one of [`EXTRAS`].
+pub fn extra(key: &str) -> Option<&'static Extra> {
+    EXTRAS.iter().find(|e| e.key == key)
+}
+
 /// What launch.ps1's default for `key` is.
 pub fn default_of(key: &str) -> &'static str {
-    KEYS.iter().find(|k| k.0 == key).map_or("", |k| k.1)
+    KEYS.iter().find(|k| k.0 == key).map(|k| k.1).or_else(|| extra(key).map(|e| e.default)).unwrap_or("")
 }
 
 /// The file as the repository has it, with launch.ps1's defaults: written when there is no options.ini, and the
@@ -78,6 +121,102 @@ ds_triggers = auto
 ; The light bar of a DualSense or DualShock 4: default (magenta on a DualSense, as the
 ; PlayStation version), red, amber, white, magenta, or off (left as the pad has it).
 ds_lightbar = default
+
+; The view from the character's eyes, on foot and driving: default (the F10 menu's choice), off or
+; on. F7 switches it in the game too.
+first_person = default
+
+; HDR10 output: off, or on. With on and Windows' HDR turned on for the display, the game renders
+; HDR and it is shown in HDR10 at the display's own brightness; with Windows' HDR off it stays
+; SDR.
+hdr = off
+
+; Where the radar sits on an ultrawide output: default (the F10 menu's choice), centered, or edges
+; (at the screen's edge).
+hud_placement = default
+
+; The radar's size on an ultrawide output: default (the F10 menu's choice), 50%, 75%, 100%, 125%
+; or 150%.
+hud_scale = default
+
+; What upscales the game's picture: default (the F10 menu's choice), dlss, dlss-rr (DLSS with Ray
+; Reconstruction), fsr, dittosr or off (the game's own). DLSS and FSR need their folders
+; (dlss_dir, fsr_dir).
+upscaler = default
+
+; The size the game renders at before the upscaler: default (the F10 menu's choice), dlaa (the
+; full size), ultra-quality, quality, balanced, performance or ultra-performance (a third of each
+; side).
+upscaler_quality = default
+
+; The upscaler's sharpening: default (the F10 menu's choice), off, or a strength from 0.1 to 1.
+sharpening = default
+
+; A sharpening of the picture's brightness alone, after the upscaler: off, 0.2, 0.4, 0.65, 0.8 or
+; 1.0.
+luma_sharpen = off
+
+; DLSS Ray Reconstruction's model: default, d, e or f. Only with upscaler = dlss-rr.
+rr_model = default
+
+; Pictures made between the game's frames: default (the F10 menu's choice), off, 2x, 3x or 4x. It
+; does not make the game itself run faster.
+frame_generation = default
+
+; What makes those pictures: default (the F10 menu's choice), dlss, fsr, mvfg, ditto or skodar.
+frame_generator = default
+
+; How DLSS frame generation is reached: native, or streamline (NVIDIA Streamline).
+fg_backend = native
+
+; The picture's brightness, in EV: default (the F10 menu's choice), or from -2.0 (darker) through
+; 0.0 (off) to +2.0 (brighter).
+exposure = default
+
+; More or less colour in the picture: off, or -0.3, -0.15, 0.15, 0.3 or 0.5.
+vibrance = off
+
+; The detail of the game's textures: default (the F10 menu's choice), full, 1-down or 2-down (each
+; level a quarter of the memory).
+texture_detail = default
+
+; The game's darkening toward the screen's edges: on or off. A change translates the shaders of it
+; again, once.
+vignette = on
+
+; The full-screen texture the game blends over the picture: on or off. A change translates the
+; shaders of it again, once.
+screen_overlay = on
+
+; The game's lens flares (ghosts, halos and star streaks of bright lights): on or off. A change
+; translates the shaders of it again, once.
+lens_flare = on
+
+; The blur of what is nearer or farther than the focus: on or off (everything in focus). A change
+; translates the shaders of it again, once.
+depth_of_field = on
+
+; How the mouse turns the camera: direct (1:1) or stick (as the pad's right stick). A controls.ini
+; wins over it.
+mouse_look = direct
+
+; The mouse's speed: default (1.0), or 0.1, 0.25, 0.5, 0.75, 1.25, 1.5, 2 or 3. A controls.ini
+; wins over it.
+mouse_sensitivity = default
+
+; The mouse's up and down swapped: off or on. A controls.ini wins over it.
+mouse_invert = off
+
+; The camera behind a vehicle with the mouse: auto (it centres 1.5 s after the mouse last moved),
+; off (it stays where turned) or on (the game's own centring).
+vehicle_camera = auto
+
+; The game's videos: play, logos (the logos and intros are skipped) or all (every video is
+; skipped).
+movies = play
+
+; What logs\\play.log holds: full (for bug reports) or warnings (warnings and errors alone).
+log_level = full
 
 ; Where the translated shaders and compiled pipelines are kept, and the game's saves and
 ; settings: default is larp's own folders (%LOCALAPPDATA%\\larp\\cache and \\data), so what larp
@@ -155,12 +294,12 @@ impl Ini {
         let mut out = Vec::new();
         for line in &self.lines {
             if let Some((k, v)) = parse(line) {
-                if v.is_none() || !KEYS.iter().any(|(key, _)| *key == k) {
+                if v.is_none() || !(KEYS.iter().any(|(key, _)| *key == k) || extra(&k).is_some()) {
                     out.push(format!("options.ini: not an option: {}", line.trim()));
                 }
             }
         }
-        for (key, _) in KEYS {
+        for key in KEYS.iter().map(|k| k.0).chain(EXTRAS.iter().map(|e| e.key)) {
             if let Some(why) = check(key, &self.get(key)) {
                 out.push(format!("options.ini: {why}"));
             }
@@ -244,6 +383,11 @@ fn help_in(lines: &[String], key: &str) -> Option<String> {
 /// launch.ps1's rule for `key`, or `None` when `value` passes (`-notin` and `-notmatch` take any case).
 pub fn check(key: &str, value: &str) -> Option<String> {
     let v = value.to_ascii_lowercase();
+    if let Some(e) = extra(key) {
+        let listed = e.values.iter().any(|(text, _)| text.eq_ignore_ascii_case(&v));
+        let all = e.values.iter().map(|(text, _)| *text).collect::<Vec<_>>().join(", ");
+        return (!listed).then(|| format!("{key} is one of {all}, not {value}"));
+    }
     let digits = |s: &str, min: usize, max: usize| {
         s.len() >= min && s.len() <= max && s.bytes().all(|b| b.is_ascii_digit()) && !s.starts_with('0')
     };
@@ -316,6 +460,20 @@ mod tests {
         assert!(check("resolution", "3440x1440").is_none());
         assert!(check("resolution", "Default").is_none());
         assert!(check("resolution", "34x1440").is_some());
+    }
+
+    #[test]
+    fn extras_are_whole() {
+        let lines = split_lines(TEMPLATE);
+        for e in &EXTRAS {
+            assert!(e.values.iter().any(|(v, _)| *v == e.default), "{}: default not listed", e.key);
+            assert!(check(e.key, e.default).is_none());
+            assert!(check(e.key, "no such value").is_some());
+            assert!(!KEYS.iter().any(|k| k.0 == e.key), "{}: also in KEYS", e.key);
+            assert!(help_in(&lines, e.key).is_some_and(|h| !h.is_empty()), "{}: no help in the template", e.key);
+            let line = lines.iter().filter_map(|l| parse(l)).find(|(k, _)| k == e.key);
+            assert_eq!(line.and_then(|(_, v)| v).as_deref(), Some(e.default), "{}: template value", e.key);
+        }
     }
 
     #[test]

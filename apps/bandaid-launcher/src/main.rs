@@ -7,7 +7,7 @@
 //! Keys: arrows, Enter, Escape, Q/E (or Tab, Page Up/Down) for the pages, R for an option's default, M to
 //! minimise; a pad's d-pad, A, B, Y and shoulders; the mouse on tabs, rows, arrows and keys.
 //!
-//! `bandaid-launcher --screenshot <file.png> [--page game|picture|folders|controller|play]` draws the window's picture to a
+//! `bandaid-launcher --screenshot <file.png> [--page game|picture|upscaling|effects|folders|controller|keyboard|play]` draws the window's picture to a
 //! PNG without opening a window, and starts nothing.
 
 #![windows_subsystem = "windows"]
@@ -78,6 +78,8 @@ enum Item {
     StreamBudget,
     WarmUp,
     MfgUnlocker,
+    /// One of `ini::EXTRAS`, by its place there.
+    Extra(usize),
     Folder(usize),
     PlayX,
     PlayS,
@@ -85,12 +87,34 @@ enum Item {
     Log,
 }
 
-const PAGES: [(&str, &[Item]); 5] = [
-    ("GAME", &[Item::Program, Item::Runtime]),
-    ("PICTURE", &[Item::FrameRate, Item::Resolution, Item::DisplayMode, Item::Monitor, Item::StreamBudget, Item::MfgUnlocker]),
+/// The row of `ini::EXTRAS` named `key`.
+const fn x(key: &str) -> Item {
+    let mut i = 0;
+    while i < ini::EXTRAS.len() {
+        let (a, b) = (ini::EXTRAS[i].key.as_bytes(), key.as_bytes());
+        let mut same = a.len() == b.len();
+        let mut j = 0;
+        while same && j < a.len() {
+            same = a[j] == b[j];
+            j += 1;
+        }
+        if same {
+            return Item::Extra(i);
+        }
+        i += 1;
+    }
+    panic!("no such row in ini::EXTRAS")
+}
+
+const PAGES: [(&str, &[Item]); 8] = [
+    ("PLAY", &[Item::PlayX, Item::PlayS, Item::SkipIntro, x("movies"), x("log_level"), Item::WarmUp, Item::Priority, Item::Log]),
+    ("GAME", &[Item::Program, Item::Runtime, x("first_person")]),
+    ("PICTURE", &[Item::FrameRate, Item::Resolution, Item::DisplayMode, Item::Monitor, x("hdr"), x("hud_placement"), x("hud_scale"), Item::StreamBudget]),
+    ("UPSCALING", &[x("upscaler"), x("upscaler_quality"), x("sharpening"), x("luma_sharpen"), x("rr_model"), x("frame_generation"), x("frame_generator"), x("fg_backend"), Item::MfgUnlocker]),
+    ("EFFECTS", &[x("exposure"), x("vibrance"), x("texture_detail"), x("vignette"), x("screen_overlay"), x("lens_flare"), x("depth_of_field")]),
     ("FOLDERS", &[Item::Folder(0), Item::Folder(1), Item::Folder(2), Item::Folder(3)]),
     ("CONTROLLER", &[Item::DsTriggers, Item::DsLightbar]),
-    ("PLAY", &[Item::PlayX, Item::PlayS, Item::SkipIntro, Item::WarmUp, Item::Priority, Item::Log]),
+    ("KEYBOARD", &[x("mouse_look"), x("mouse_sensitivity"), x("mouse_invert"), x("vehicle_camera")]),
 ];
 
 /// What a key of the foot does.
@@ -259,9 +283,9 @@ impl App {
             quit: false,
             minimise: false,
         };
-        // Straight to PLAY when everything is in place.
-        if app.ready().is_ok() {
-            app.page = PAGES.len() - 1;
+        // PLAY is the first page; GAME when the program or the runtime is still missing.
+        if app.ready().is_err() {
+            app.page = PAGES.iter().position(|p| p.0 == "GAME").unwrap_or(0);
         }
         app
     }
@@ -337,13 +361,17 @@ impl App {
             Item::StreamBudget => list(&BUDGETS, "stream_budget"),
             Item::WarmUp => list(&["used", "all"], "warm_up"),
             Item::MfgUnlocker => list(&["off", "on"], "mfg_unlocker"),
+            Item::Extra(i) => {
+                let e = &ini::EXTRAS[i];
+                list(&e.values.iter().map(|v| v.0).collect::<Vec<_>>(), e.key)
+            }
             _ => ("", Vec::new()),
         }
     }
 
     fn step(&mut self, item: Item, dir: i32, owner: HWND) {
         match item {
-            Item::FrameRate | Item::Resolution | Item::DisplayMode | Item::Monitor | Item::Priority | Item::DsTriggers | Item::DsLightbar | Item::StreamBudget | Item::WarmUp | Item::MfgUnlocker => {
+            Item::FrameRate | Item::Resolution | Item::DisplayMode | Item::Monitor | Item::Priority | Item::DsTriggers | Item::DsLightbar | Item::StreamBudget | Item::WarmUp | Item::MfgUnlocker | Item::Extra(_) => {
                 let (key, list) = self.choices(item);
                 let now = self.ini.get(key);
                 let at = list.iter().position(|c| c.eq_ignore_ascii_case(&now)).unwrap_or(0) as i32;
@@ -371,7 +399,7 @@ impl App {
 
     fn reset(&mut self, item: Item) {
         match item {
-            Item::FrameRate | Item::Resolution | Item::DisplayMode | Item::Monitor | Item::Priority | Item::DsTriggers | Item::DsLightbar | Item::StreamBudget | Item::WarmUp | Item::MfgUnlocker => {
+            Item::FrameRate | Item::Resolution | Item::DisplayMode | Item::Monitor | Item::Priority | Item::DsTriggers | Item::DsLightbar | Item::StreamBudget | Item::WarmUp | Item::MfgUnlocker | Item::Extra(_) => {
                 let (key, _) = self.choices(item);
                 self.set_option(key, ini::default_of(key));
             }
@@ -475,7 +503,7 @@ impl App {
         match item {
             Item::Program => self.browse_program(owner),
             Item::Runtime => self.fetch_runtime(owner),
-            Item::FrameRate | Item::Resolution | Item::DisplayMode | Item::Monitor | Item::Priority | Item::DsTriggers | Item::DsLightbar | Item::StreamBudget | Item::WarmUp | Item::MfgUnlocker | Item::SkipIntro => self.step(item, 1, owner),
+            Item::FrameRate | Item::Resolution | Item::DisplayMode | Item::Monitor | Item::Priority | Item::DsTriggers | Item::DsLightbar | Item::StreamBudget | Item::WarmUp | Item::MfgUnlocker | Item::Extra(_) | Item::SkipIntro => self.step(item, 1, owner),
             Item::Folder(i) => self.browse_folder(i, owner),
             Item::PlayX => self.launch(false, owner),
             Item::PlayS => self.launch(true, owner),
@@ -546,7 +574,7 @@ impl App {
                     hints: page_keys(vec![(vec!["A", "Enter"], "Fetch".into(), Act::Activate)]),
                 }
             }
-            Item::FrameRate | Item::Resolution | Item::DisplayMode | Item::Monitor | Item::Priority | Item::DsTriggers | Item::DsLightbar | Item::StreamBudget | Item::WarmUp | Item::MfgUnlocker => {
+            Item::FrameRate | Item::Resolution | Item::DisplayMode | Item::Monitor | Item::Priority | Item::DsTriggers | Item::DsLightbar | Item::StreamBudget | Item::WarmUp | Item::MfgUnlocker | Item::Extra(_) => {
                 let (key, list) = self.choices(item);
                 let now = self.ini.get(key);
                 let at = list.iter().position(|c| c.eq_ignore_ascii_case(&now)).unwrap_or(0);
@@ -564,6 +592,11 @@ impl App {
                 if item == Item::Priority && now == "above" {
                     value = "Above normal".into();
                 }
+                if let Item::Extra(i) = item {
+                    if let Some(shown) = ini::EXTRAS[i].values.iter().find(|v| v.0.eq_ignore_ascii_case(&now)) {
+                        value = shown.1.into();
+                    }
+                }
                 let label = match item {
                     Item::FrameRate => "Frame rate",
                     Item::Resolution => "Resolution",
@@ -574,6 +607,7 @@ impl App {
                     Item::DsLightbar => "Light bar",
                     Item::WarmUp => "Pipeline warm-up",
                     Item::MfgUnlocker => "MFG Unlocker",
+                    Item::Extra(i) => ini::EXTRAS[i].label,
                     _ => "Stream budget",
                 };
                 RowView {
@@ -1138,7 +1172,7 @@ fn screenshot(path: &Path, page: Option<&str>) -> Result<(), String> {
         app.page = PAGES
             .iter()
             .position(|(name, _)| name.eq_ignore_ascii_case(p))
-            .ok_or_else(|| format!("no page {p}: game, picture, folders, controller or play"))?;
+            .ok_or_else(|| format!("no page {p}: game, picture, upscaling, effects, folders, controller, keyboard or play"))?;
     }
     let (menu, keys, _) = app.view();
     let (w, h) = (BASE_W as u32, BASE_H as u32);
@@ -1153,7 +1187,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(at) = args.iter().position(|a| a == "--screenshot") {
         let Some(file) = args.get(at + 1) else {
-            eprintln!("--screenshot <file.png> [--page game|picture|folders|controller|play]");
+            eprintln!("--screenshot <file.png> [--page game|picture|upscaling|effects|folders|controller|keyboard|play]");
             std::process::exit(2);
         };
         let page = args.iter().position(|a| a == "--page").and_then(|i| args.get(i + 1)).map(String::as_str);
